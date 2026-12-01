@@ -530,7 +530,7 @@ class ContextTests(ProvenanceTestCase):
     def test_context_survives_abandonment_and_recovery(self):
         (self.root / "config.json").write_text("{}", "utf-8")
 
-        def die(tokens, store, stdout_handle, stderr_handle, mirror):
+        def die(tokens, store, stdout_handle, stderr_handle, mirror, environment):
             raise KeyboardInterrupt
 
         with mock.patch.object(runner, "_execute", die), self.assertRaises(KeyboardInterrupt):

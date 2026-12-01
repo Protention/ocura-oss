@@ -142,10 +142,13 @@ with no `--param`:
 batch = "arg:--batch"
 lr = "file:config.toml:train.lr"
 seed = "env:SEED"
+dropout = "var:settings.DROPOUT"
+epochs = "argparse:epochs"
 ```
 
-`compare` reports how the observed values differ and any label that contradicts one.
-Your scripts need no changes and never read this file. See [observed values](https://github.com/Protention/ocura-oss/blob/main/docs/state-and-verification.md#observed-values).
+`var:` and `argparse:` are reported by a Python program as it ends: a variable's last
+value, and what `argparse` returned. `compare` reports how the observed values differ and any label that contradicts one.
+Your scripts need no changes, import nothing, and never read this file. See [observed values](https://github.com/Protention/ocura-oss/blob/main/docs/state-and-verification.md#observed-values).
 
 **What a run ran against is recorded on request.** `--context` records the operating
 system, the git revision, and whether the work tree had uncommitted changes.

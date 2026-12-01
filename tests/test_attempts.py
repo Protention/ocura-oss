@@ -205,7 +205,7 @@ class JournalTestCase(unittest.TestCase):
     def abandon(self, output=b"partial output\n", **options):
         """Record an attempt whose recorder stops before finalizing it."""
 
-        def die(tokens, store, stdout_handle, stderr_handle, mirror):
+        def die(tokens, store, stdout_handle, stderr_handle, mirror, environment):
             if stdout_handle is not None:
                 stdout_handle.write(output)
             raise KeyboardInterrupt
@@ -224,7 +224,7 @@ class RunningAttemptTests(JournalTestCase):
     def test_attempt_is_journaled_and_running_while_the_command_runs(self):
         seen = {}
 
-        def observe(tokens, store, stdout_handle, stderr_handle, mirror):
+        def observe(tokens, store, stdout_handle, stderr_handle, mirror, environment):
             stdout_handle.write(b"so far")
             stdout_handle.flush()
             seen["attempts"] = store.list_attempts()

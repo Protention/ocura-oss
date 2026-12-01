@@ -467,6 +467,13 @@ class CompareTests(unittest.TestCase):
             ("4", "48", True),
             ("4", "0.4", True),
             ("4", "4.5", True),
+            ("4", "--scale=-4", True),
+            ("-4", "--scale=-4", False),
+            ("4", "1e-4", True),
+            ("1e-4", "0.0001", False),
+            ("4", "-b4", False),
+            ("4", "run-4", False),
+            ("007", "7", True),
         ):
             with self.subTest(argument=argument):
                 command = self._compared(["2"], [argument], {"batch": value}).command

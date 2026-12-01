@@ -135,7 +135,7 @@ def run_command(
         except model.ValidationError as exc:
             raise StoreError(str(exc), code="invalid_input") from exc
         run_context = capture_context(store.root, environment=context, files=context_files)
-        observed = observe.capture(store.root, tokens, masked)
+        reading = observe.capture(store.root, tokens, masked)
         if create_pathway is not None:
             pathway = create_pathway()
             ids["pathway_id"] = pathway.id
@@ -161,11 +161,15 @@ def run_command(
             output_capture=output_capture,
             masked_arguments=masked,
             context=run_context,
-            observed=observed,
+            observed=reading.observed if reading else None,
         )
         ids = {"run_id": run_id, "branch_point_id": branch_point_id, "pathway_id": pathway.id}
         storage_warnings: tuple[str, ...] = ()
-        with store._recording(attempt), contextlib.ExitStack() as logs:
+        with (
+            store._recording(attempt),
+            observe.reporting(reading) as (environment, observed),
+            contextlib.ExitStack() as logs,
+        ):
             stdout_handle: BinaryIO | None = None
             stderr_handle: BinaryIO | None = None
             if capture:
@@ -187,7 +191,7 @@ def run_command(
             started_counter = counter()
             execution = "unknown"
             return_code, launch_category, interrupted = _execute(
-                tokens, store, stdout_handle, stderr_handle, mirror
+                tokens, store, stdout_handle, stderr_handle, mirror, environment
             )
             logs.close()
             duration = max(counter() - started_counter, 0.0)
@@ -226,7 +230,7 @@ def run_command(
                 output_capture=output_capture,
                 masked_arguments=masked,
                 context=run_context,
-                observed=observed,
+                observed=observed(),
             )
             store._save_run(record)
             branch_point = model.BranchPoint(
@@ -269,10 +273,12 @@ def _execute(
     stdout_handle: BinaryIO | None,
     stderr_handle: BinaryIO | None,
     mirror: bool,
+    environment: dict[str, str] | None = None,
 ) -> tuple[int | None, str | None, bool]:
     """Launch the process, drain its output, and normalize how it ended.
 
-    A missing log handle means that stream is not retained. Returns
+    A missing log handle means that stream is not retained, and without an
+    environment the process inherits this one's. Returns
     ``(return_code, launch_category, interrupted)``.
     """
     echo_out = getattr(sys.stdout, "buffer", None) if mirror else None
@@ -286,6 +292,7 @@ def _execute(
         process = tether.launch(
             list(tokens),
             cwd=str(store.root),
+            env=environment,
             stdout=subprocess.PIPE if mirror else (stdout_handle or subprocess.DEVNULL),
             stderr=subprocess.PIPE if mirror else (stderr_handle or subprocess.DEVNULL),
             shell=False,
