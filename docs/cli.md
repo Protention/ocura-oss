@@ -715,8 +715,8 @@ Parameter deltas contain inherited, added, and changed values. Removed parameter
 Labels are declarations, so comparison also reports what the runs recorded:
 
 - `command` says whether the two recorded commands differ. Arguments are shown only with `--command`, as a list of changed, added, and removed tokens. Masked tokens stay masked and cannot be compared, which the output states.
-- `not in the command` lists each label the child run added or changed whose value is not a whole word or number in its command. It is a hint, not a check that a label was applied: a program may read the value from a file or the environment, and a value that is present may belong to another option. Nothing is listed when the child run masked an argument.
-- `observed` lists how the [observed values](state-and-verification.md#observed-values) differ. A value that either run did not observe is `unknown`, never unchanged. Equal numbers such as `3e-4` and `0.0003` count as the same. `label differs` lists each of the child run's labels that contradicts what was observed; such a label is not searched for in the command.
+- `not in the command` lists each label the child run added or changed whose value is not a whole word or number in its command: `4` is not in `--scale=-4` or `1e-4`. It is a hint, not a check that a label was applied: a program may read the value from a file or the environment, and a value that is present may belong to another option. Nothing is listed when the child run masked an argument.
+- `observed` lists how the [observed values](state-and-verification.md#observed-values) differ. A value that either run did not observe is `unknown`, never unchanged. Values are the same when their text and type are, so the string `"false"` and the boolean `false` in a file differ, and the types are shown. `label differs` lists each of the child run's labels that contradicts what was observed. A label is text, so `3e-4` agrees with the number `0.0003`, but only with a string of the same text. Such a label is not searched for in the command.
 - `context` lists the differences in [launch context](state-and-verification.md#optional-launch-context), or says which run recorded none. Two work trees with uncommitted changes are never reported as the same.
 
 Comparison reads stored records and logs. It does not rerun commands.
@@ -739,7 +739,7 @@ Each child contains its pathway ID, reason, source branch point, pathway paramet
 
 `context` contains `source_recorded`, `child_recorded`, `both_dirty`, and `changed`. `changed` maps keys such as `git.revision`, `git.dirty`, `platform.system`, and `file:requirements.lock` to `source` and `child` values, null where that run did not record the fact.
 
-`observed` contains `changed`, `unchanged`, and `unknown` values by parameter name, `remapped` (names read from a different source in each run), and `contradicted`, which maps a name to the child run's `label` and its `observed` value.
+`observed` contains `changed`, `unchanged`, and `unknown` values by parameter name (`changed` adds `source_type` and `child_type` where they differ), `remapped` (names read from a different source in each run), and `contradicted`, which maps a name to the child run's `label` and its `observed` value.
 
 A run summary contains `id`, `pathway_id`, `outcome`, `started_at`, `duration_seconds`, and `return_code`. `duration_seconds` is null for an `abandoned` run, and the text view prints `abandoned (duration unknown)`.
 

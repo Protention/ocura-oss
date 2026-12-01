@@ -12,7 +12,7 @@ import math
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 SCHEMA_VERSION = 4
 OLDEST_READABLE_SCHEMA = 3
@@ -399,12 +399,14 @@ class Observed:
     """One value a project mapped, as it was when a command launched.
 
     ``source`` is the mapping, such as ``arg:--batch``. ``value`` is ``None`` when it
-    could not be observed, and ``reason`` then says why.
+    could not be observed, and ``reason`` then says why. ``type`` is the value's Python
+    type, or None for text that only the command gives a type.
     """
 
     source: str
     value: str | None
     reason: str | None = None
+    type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -623,12 +625,7 @@ def _observed_entry(observed: Mapping[str, Observed] | None) -> dict:
     """Return the optional ``observed`` payload field, absent without a mapping."""
     if observed is None:
         return {}
-    return {
-        "observed": {
-            key: {"source": item.source, "value": item.value, "reason": item.reason}
-            for key, item in sorted(observed.items())
-        }
-    }
+    return {"observed": {key: asdict(item) for key, item in sorted(observed.items())}}
 
 
 def _observed(value: object) -> dict[str, Observed] | None:
@@ -645,6 +642,7 @@ def _observed(value: object) -> dict[str, Observed] | None:
             source=_string(item.get("source"), f"{label}.source"),
             value=None if found is None else _string(found, f"{label}.value", allow_empty=True),
             reason=_optional_string(item.get("reason"), f"{label}.reason"),
+            type=_optional_string(item.get("type"), f"{label}.type"),
         )
     return observed
 
@@ -1180,7 +1178,12 @@ def command_delta(source: RunRecord, child: RunRecord, parameters: ParameterDelt
 
 
 def _appears(value: str, command: Sequence[str]) -> bool:
-    """Whether *value* is in a token as a whole word or number: 4 is not in 48 or 0.4."""
+    """Whether *value* is in a token as a whole word or number: 4 is not in 48 or -4."""
+    if _NUMBER.fullmatch(value):
+        number = re.compile(rf"(?<![\w.]){_NUMBER.pattern}(?![\w.])")
+        # A short option may be joined to its value, as in -b4.
+        plain = (re.sub(r"^-[A-Za-z](?=[-+.0-9])", "", token) for token in command)
+        return any(_same_value(value, item) for token in plain for item in number.findall(token))
     pattern = re.compile(rf"(?<![\w.]){re.escape(value)}(?!\w|\.\w)")
     return not value or any(pattern.search(token) for token in command)
 
@@ -1189,10 +1192,11 @@ def _appears(value: str, command: Sequence[str]) -> bool:
 class ObservedDelta:
     """How the values observed for two runs differ, by parameter key.
 
-    ``changed`` and ``unchanged`` hold keys observed in both runs; equal numbers such as
-    3e-4 and 0.0003 are unchanged. ``unknown`` holds keys that at least one run did not
-    observe. ``remapped`` names keys read from a different source in each run.
-    ``contradicted`` holds the child run's labels that differ from what it observed.
+    ``changed`` and ``unchanged`` hold keys observed in both runs. A value is unchanged
+    when its text and type are, and ``changed`` names the types where those differ.
+    ``unknown`` holds keys that at least one run did not observe. ``remapped`` names keys
+    read from a different source in each run. ``contradicted`` holds the child run's
+    labels that differ from what it observed.
     """
 
     changed: Mapping[str, Mapping[str, str]]
@@ -1211,10 +1215,13 @@ class ObservedDelta:
         }
 
     def phrase(self) -> str:
-        parts = [
-            f"changed {key} ({_shown(value['source'])} -> {_shown(value['child'])})"
-            for key, value in sorted(self.changed.items())
-        ]
+        parts = []
+        for key, value in sorted(self.changed.items()):
+            before, after = (
+                _shown(value[side]) + (f" as {value[f'{side}_type']}" if len(value) > 2 else "")
+                for side in ("source", "child")
+            )
+            parts.append(f"changed {key} ({before} -> {after})")
         for key, sides in sorted(self.unknown.items()):
             before, after = (
                 "not observed" if side is None else _shown(side)
@@ -1235,17 +1242,25 @@ def observed_delta(source: RunRecord, child: RunRecord) -> ObservedDelta | None:
     unchanged: dict[str, str] = {}
     unknown: dict[str, dict[str, str | None]] = {}
     for key in sorted(before.keys() | after.keys()):
-        old, new = (side[key].value if key in side else None for side in (before, after))
+        (old, was), (new, now) = (
+            (side[key].value, side[key].type) if key in side else (None, None)
+            for side in (before, after)
+        )
         if old is None or new is None:
             unknown[key] = {"source": old, "child": new}
-        elif _same_value(old, new):
+        elif was is not None and now is not None and was != now:
+            changed[key] = {"source": old, "child": new, "source_type": was, "child_type": now}
+        elif old == new:
             unchanged[key] = new
         else:
             changed[key] = {"source": old, "child": new}
     contradicted = {}
     for key, label in child.declared_parameters.items():
-        value = after[key].value if key in after else None
-        if value is not None and not _same_value(label, value):
+        value, kind = (after[key].value, after[key].type) if key in after else (None, None)
+        if value is None:
+            continue
+        text = label.lower() if kind in ("bool", "numpy.bool") else label
+        if text != value and (kind in ("str", "numpy.str_") or not _same_value(text, value)):
             contradicted[key] = {"label": label, "observed": value}
     return ObservedDelta(
         changed=changed,
@@ -1260,10 +1275,16 @@ def observed_delta(source: RunRecord, child: RunRecord) -> ObservedDelta | None:
     )
 
 
+_NUMBER = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
+_PADDED = re.compile(r"[-+]?0[0-9]")
+
+
 def _same_value(one: str, other: str) -> bool:
-    """Whether two values are the same text or exactly the same number."""
+    """Whether two texts are equal or exactly the same number. 00123 is not a number."""
     if one == other:
         return True
+    if any(not _NUMBER.fullmatch(text) or _PADDED.match(text) for text in (one, other)):
+        return False
     import decimal
 
     try:

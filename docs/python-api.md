@@ -1566,10 +1566,10 @@ Removed source keys are outside the parameter-delta representation.
 ### `ocura_oss.Observed`
 
 ```python
-Observed(source: str, value: str | None, reason: str | None = None)
+Observed(source: str, value: str | None, reason: str | None = None, type: str | None = None)
 ```
 
-One [observed value](state-and-verification.md#observed-values). `source` is its mapping, such as `arg:--batch`. `value` is `None` when it could not be observed, and `reason` then says why.
+One [observed value](state-and-verification.md#observed-values). `source` is its mapping, such as `arg:--batch`. `value` is `None` when it could not be observed, and `reason` then says why. `type` is the Python type a file or program gave it, or `None`.
 
 ### `ocura_oss.ObservedDelta`
 
