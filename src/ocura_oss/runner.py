@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from ocura_oss import logstorage, model, supervise
+from ocura_oss import logstorage, model, observe, supervise
 from ocura_oss.context import capture as capture_context
 from ocura_oss.errors import ExecutionState, classify_os_error, with_execution
 from ocura_oss.store import (
@@ -74,8 +74,9 @@ def run_command(
     """Run one command directly and persist its terminal evidence.
 
     The command runs with shell=False, cwd set to the project root, and the
-    caller's inherited environment. No environment keys or values are ever
-    serialized into records.
+    caller's inherited environment. No environment keys or values are
+    serialized into records, except variables the project maps in
+    ``ocura-oss.toml``, as :mod:`ocura_oss.observe` describes.
 
     When ``mirror`` is true the command's stdout/stderr are echoed to the
     terminal. When ``capture`` is false no output is retained and the run
@@ -134,6 +135,7 @@ def run_command(
         except model.ValidationError as exc:
             raise StoreError(str(exc), code="invalid_input") from exc
         run_context = capture_context(store.root, environment=context, files=context_files)
+        observed = observe.capture(store.root, tokens, masked)
         if create_pathway is not None:
             pathway = create_pathway()
             ids["pathway_id"] = pathway.id
@@ -159,6 +161,7 @@ def run_command(
             output_capture=output_capture,
             masked_arguments=masked,
             context=run_context,
+            observed=observed,
         )
         ids = {"run_id": run_id, "branch_point_id": branch_point_id, "pathway_id": pathway.id}
         storage_warnings: tuple[str, ...] = ()
@@ -223,6 +226,7 @@ def run_command(
                 output_capture=output_capture,
                 masked_arguments=masked,
                 context=run_context,
+                observed=observed,
             )
             store._save_run(record)
             branch_point = model.BranchPoint(

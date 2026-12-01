@@ -417,6 +417,84 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(comparison.run_parameters.inherited, {})
         self.assertEqual(comparison.parameters.added, {"batch": "4"})
 
+    def _compared(self, source, child, parameters=None, masked=(), **options):
+        """Compare a run of *source* with a run of *child* on a branch from it."""
+        command = [sys.executable, "-c", "pass"]
+        baseline = runner.run_command(
+            self.store,
+            pathway_id=self.pathway.id,
+            argv=command + source,
+            declared_parameters={"batch": "2"},
+            masked_arguments=masked,
+            **options,
+        )
+        branched = branching.create_child_pathway(
+            self.store,
+            source_branch_point=baseline.branch_point,
+            source_pathway=self.pathway,
+            reason="vary",
+            overrides=parameters or {},
+        )
+        runner.run_command(
+            self.store,
+            pathway_id=branched.id,
+            argv=command + child,
+            declared_parameters={},
+            masked_arguments=masked,
+            **options,
+        )
+        return branching.compare(self.store, baseline.branch_point.id).children[0]
+
+    def test_compare_reports_what_the_commands_changed(self):
+        for source, child, phrase in (
+            (["--batch", "2"], ["--batch", "8"], "changed --batch 2 -> --batch 8"),
+            (["--batch", "2"], ["--batch", "2", "--fast"], "added --fast"),
+            (["--fast", "x"], ["x"], "removed --fast"),
+            (["a"], ["b c\n"], 'changed a -> "b c\\n"'),
+            (["a"], ["a"], "unchanged"),
+        ):
+            with self.subTest(child=child):
+                command = self._compared(source, child).command
+                self.assertEqual(command.phrase(include_command=True), phrase)
+                self.assertEqual(command.to_dict()["changed"], phrase != "unchanged")
+                self.assertNotIn("changes", command.to_dict())
+
+    def test_compare_names_a_changed_parameter_its_command_does_not_contain(self):
+        for value, argument, absent in (
+            ("4", "4", False),
+            ("4", "--batch=4", False),
+            ("4", "8", True),
+            ("4", "48", True),
+            ("4", "0.4", True),
+            ("4", "4.5", True),
+        ):
+            with self.subTest(argument=argument):
+                command = self._compared(["2"], [argument], {"batch": value}).command
+                self.assertEqual(command.absent_parameters, {"batch": value} if absent else {})
+
+    def test_compare_does_not_claim_to_have_compared_masked_arguments(self):
+        command = self._compared(["hidden-2"], ["hidden-8"], {"batch": "4"}, masked=[3]).command
+        self.assertEqual(command.phrase(), "unchanged outside masked arguments")
+        self.assertEqual((command.masked, command.absent_parameters), (True, {}))
+
+    def test_compare_reports_context_only_where_it_was_recorded(self):
+        self.assertEqual(self._compared([], []).context.phrase(), "not recorded")
+        lock = self.root / "lock.txt"
+        lock.write_text("one", "utf-8")
+        same = self._compared([], [], context_files=["lock.txt"]).context
+        self.assertEqual(same.phrase(), "unchanged")
+
+        facts = {"platform": {"system": "Linux"}, "git_dirty": True, "files": {}}
+        before = model.RunContext(git_revision="a" * 40, **facts)
+        after = model.RunContext(git_revision="b" * 40, **facts)
+        delta = model.context_delta(before, after)
+        self.assertEqual(delta.changed, {"git.revision": {"source": "a" * 40, "child": "b" * 40}})
+        self.assertIn("changed git.revision (aaaaaaaaaaaa -> bbbbbbbbbbbb)", delta.phrase())
+        # The same revision says nothing about uncommitted changes.
+        self.assertIn("not compared", model.context_delta(before, before).phrase())
+        only = model.context_delta(before, None)
+        self.assertEqual((only.phrase(), only.changed), ("recorded only for the source run", {}))
+
     def test_select_source_raises_without_branch_points(self):
         with self.assertRaises(StoreError):
             branching.select_source_branch_point(self.store)

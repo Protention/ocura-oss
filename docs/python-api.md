@@ -1303,6 +1303,7 @@ RunRecord(
     output_capture: OutputCapture = OutputCapture.FULL,
     masked_arguments: tuple[int, ...] = (),
     context: RunContext | None = None,
+    observed: Mapping[str, Observed] | None = None,
 )
 ```
 
@@ -1331,6 +1332,7 @@ One recorded command attempt and its referenced output logs.
 | `output_capture` | `OutputCapture` | Whether stdout and stderr were retained as logs |
 | `masked_arguments` | tuple of integers | Ascending positions in `command` that hold the masked placeholder |
 | `context` | `RunContext` or None | Launch context, when it was requested |
+| `observed` | mapping of string to `Observed`, or None | Values the project mapped, when a section named the command's script |
 
 Outcome, return code, and launch category must satisfy the invariants described by `run()`. An abandoned run record carries neither a return code nor a launch category.
 
@@ -1351,6 +1353,7 @@ Attempt(
     output_capture: OutputCapture = OutputCapture.FULL,
     masked_arguments: tuple[int, ...] = (),
     context: RunContext | None = None,
+    observed: Mapping[str, Observed] | None = None,
 )
 ```
 
@@ -1372,6 +1375,7 @@ One run that has started and is not yet finalized, as returned by `Store.list_at
 | `output_capture` | `OutputCapture` | Whether stdout and stderr are being retained as logs |
 | `masked_arguments` | tuple of integers | Ascending positions in `command` that hold the masked placeholder |
 | `context` | `RunContext` or None | Launch context, when it was requested |
+| `observed` | mapping of string to `Observed`, or None | Values the project mapped, when a section named the command's script |
 
 An attempt has no outcome, byte counts, or digests: its logs may still be growing.
 
@@ -1559,6 +1563,69 @@ Removed source keys are outside the parameter-delta representation.
 | `to_dict()` | dictionary | Deterministically sorted `inherited`, `added`, and `changed` mappings |
 | `phrase()` | string | Concise text summary, or `(none)` when the delta has no represented entries |
 
+### `ocura_oss.Observed`
+
+```python
+Observed(source: str, value: str | None, reason: str | None = None)
+```
+
+One [observed value](state-and-verification.md#observed-values). `source` is its mapping, such as `arg:--batch`. `value` is `None` when it could not be observed, and `reason` then says why.
+
+### `ocura_oss.ObservedDelta`
+
+```python
+ObservedDelta(
+    changed: Mapping[str, Mapping[str, str]],
+    unchanged: Mapping[str, str],
+    unknown: Mapping[str, Mapping[str, str | None]],
+    remapped: tuple[str, ...],
+    contradicted: Mapping[str, Mapping[str, str]],
+)
+```
+
+How the values observed for two runs differ. See [`compare`](cli.md#command-and-context) for each field. `to_dict() -> dict` and `phrase() -> str` work as on `ParameterDelta`.
+
+### `ocura_oss.CommandDelta`
+
+```python
+CommandDelta(
+    changes: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...],
+    masked: bool,
+    absent_parameters: Mapping[str, str],
+)
+```
+
+How a child run's recorded command differs from its source run's. See [`compare`](cli.md#command-and-context) for what each part does and does not show.
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `changes` | tuple of pairs | Differing tokens as `(source, child)`; one side is empty for added or removed tokens |
+| `masked` | boolean | Whether either command has a masked token, whose values cannot be compared |
+| `absent_parameters` | mapping of string to string | Labels the child run added or changed whose values are not in its command |
+
+`to_dict(*, include_command=False)` and `phrase(*, include_command=False)` leave arguments out unless `include_command` is true.
+
+### `ocura_oss.ContextDelta`
+
+```python
+ContextDelta(
+    source_recorded: bool,
+    child_recorded: bool,
+    changed: Mapping[str, Mapping[str, str | None]],
+    both_dirty: bool,
+)
+```
+
+How the launch context two runs recorded differs.
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `source_recorded`, `child_recorded` | boolean | Whether that run recorded context |
+| `changed` | nested mapping | Differing facts, each with `source` and `child` values; empty unless both runs recorded context |
+| `both_dirty` | boolean | Whether both work trees had uncommitted changes, which are not compared |
+
+`to_dict() -> dict` and `phrase() -> str` work as on `ParameterDelta`.
+
 ### `ocura_oss.ChildComparison`
 
 ```python
@@ -1571,6 +1638,9 @@ ChildComparison(
     child_run: RunSummary | None,
     run_parameters: ParameterDelta | None,
     missing_evidence: bool,
+    command: CommandDelta | None = None,
+    context: ContextDelta | None = None,
+    observed: ObservedDelta | None = None,
 )
 ```
 
@@ -1588,10 +1658,13 @@ Comparison of one child pathway with its source run.
 | `child_run` | `RunSummary` or None | Newest child run record summary, or `None` when evidence is missing |
 | `run_parameters` | `ParameterDelta` or None | Source-run-to-child-run parameter delta when child evidence exists |
 | `missing_evidence` | boolean | Whether the child has no run record |
+| `command` | `CommandDelta` or None | Command differences when child evidence exists |
+| `context` | `ContextDelta` or None | Launch context differences when child evidence exists |
+| `observed` | `ObservedDelta` or None | Observed value differences when either run had a mapping |
 
 #### Methods
 
-`to_dict() -> dict` returns a nested JSON-compatible representation.
+`to_dict(*, include_command=False) -> dict` returns a nested JSON-compatible representation.
 
 ### `ocura_oss.ComparisonResult`
 
@@ -1619,7 +1692,7 @@ Comparison state and every child associated with one source branch point.
 
 #### Methods
 
-`to_dict() -> dict` returns a nested JSON-compatible representation with enum values converted to strings.
+`to_dict(*, include_command=False) -> dict` returns a nested JSON-compatible representation with enum values converted to strings.
 
 ### `ocura_oss.StateVerification`
 

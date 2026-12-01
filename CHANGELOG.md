@@ -2,6 +2,24 @@
 
 This file records user-visible changes to Ocura OSS.
 
+## Unreleased
+
+- Have `compare` report whether the recorded commands differ and how the recorded
+  launch context differs. It lists a changed parameter label whose value is not in the
+  command, such as `batch=4` on a run that used `--batch 8`. Arguments stay out of the
+  output unless `--command` is given, and the MCP `compare` tool takes `command` too.
+  Stored records are unchanged, so this works on runs already recorded.
+- Add observed values. An `ocura-oss.toml` in the project root maps a script's values to
+  its arguments (`arg:`, `flag:`), a TOML or JSON file (`file:`), or the environment
+  (`env:`). Each run of that script records what was there at launch, apart from its
+  labels; `run` and `show` print it, and `compare` reports changes and any label that
+  contradicts one. The command and its environment are unchanged, and nothing is read
+  without the file. The record gains an optional `observed` field that 0.8 and 0.9
+  ignore.
+- Add `CommandDelta`, `ContextDelta`, `ObservedDelta`, and `Observed`, and `observed` on
+  `RunRecord` and `Attempt`.
+- Remove the `examples/0.7` branch and the link to it.
+
 ## 0.9.0 - 2026-11-22
 
 This release changes the stored record format so that later releases can add to it

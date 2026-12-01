@@ -94,12 +94,14 @@ _TOOLS = {
     ),
     "compare": _tool(
         "Set a source run beside the run on each pathway branched from it: the reason"
-        " for each branch, parameter changes, outcomes, and timing.",
+        " for each branch, parameter changes, outcomes, timing, whether the command or"
+        " launch context changed, and changed parameters its command does not contain.",
         {
+            "command": {"type": "boolean", "description": "Also the arguments that differ."},
             "from": _text(
                 "Source branch point (branch-point-... or a unique prefix)."
                 " Default: the newest one that has branches."
-            )
+            ),
         },
     ),
     "verify": _tool(

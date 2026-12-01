@@ -685,6 +685,7 @@ class Store:
             output_capture=attempt.output_capture,
             masked_arguments=attempt.masked_arguments,
             context=attempt.context,
+            observed=attempt.observed,
         )
 
     def list_pathways(self) -> list[model.Pathway]:

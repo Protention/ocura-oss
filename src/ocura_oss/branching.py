@@ -135,6 +135,9 @@ def compare(store: Store, branch_point_id: str | None = None) -> model.Compariso
     for child in children:
         child_run: model.RunSummary | None = None
         run_parameters: model.ParameterDelta | None = None
+        command: model.CommandDelta | None = None
+        context: model.ContextDelta | None = None
+        observed: model.ObservedDelta | None = None
         newest = newest_by_pathway.get(child.id)
         if newest is not None:
             loaded = store.load_run(newest.id)
@@ -143,6 +146,9 @@ def compare(store: Store, branch_point_id: str | None = None) -> model.Compariso
             run_parameters = model.parameter_delta(
                 record.declared_parameters, loaded.declared_parameters
             )
+            command = model.command_delta(record, loaded, run_parameters)
+            context = model.context_delta(record.context, loaded.context)
+            observed = model.observed_delta(record, loaded)
         else:
             any_missing = True
         delta = model.parameter_delta(pathway.parameters, child.parameters)
@@ -156,6 +162,9 @@ def compare(store: Store, branch_point_id: str | None = None) -> model.Compariso
                 child_run=child_run,
                 run_parameters=run_parameters,
                 missing_evidence=child_run is None,
+                command=command,
+                context=context,
+                observed=observed,
             )
         )
 
