@@ -1,58 +1,52 @@
 # External review of project script reads and TOML configuration
 
-Codex reviewed commit `9a80cd31b309476613b7f2e35dab0378266a7861` on
-`feat/compare-command` on December 1, 2026.
+Codex reviewed `4be8442910c54dbbdb1e215aaebad5f28e495bf5` on `feat/compare-command` on December 1, 2026. The first review covered `9a80cd3` and is preserved in commit `553415c`.
 
-**Hold the merge.** The project mapping lets an existing script
-contribute evidence alongside the run's declared labels. In a two-run CLI check,
-however, the script used batch size 2 with a disabled setting, then batch size 8
-with the setting enabled. Both runs succeeded. `compare` reported both inputs
-unchanged.
+**Hold the merge.** The original two-run CLI example now gives an accurate comparison. The new Python reader introduces three release blockers. It can change a Windows workload's environment, attribute a worker's value to its parent, and leave a masked argument on disk after an interruption.
 
-## Where the recorded values diverged
+## Release blockers
 
-| Input | What the script read | What the ledger reported |
-| --- | --- | --- |
-| A batch option mapped with `arg:--batch,-b` | Python's `argparse` read `--batch 2` as 2 and `--batch 2 -b8` as 8 | Both runs recorded 2 |
-| A TOML setting mapped with `file:` | `tomllib` read the boolean `false`, then the string `"false"`. The script's truth test changed from false to true | Both runs recorded the text `false` |
+1. **P1 · A non-BMP character can truncate the Windows environment.** With `🚀` in an early environment entry, the native reader returned 1 of 105 entries. An `env:` mapping reported a later variable as unset even though the child printed its value. Adding a `var:` mapping made the child itself lose that variable and `SystemRoot`. The environment block uses UTF-16 code units. The cursor advances by Python character count. Fix the traversal and compare the child's environment across unmapped, `env:`, and runtime-mapped runs with the same Unicode input. [Windows environment reader](../../src/ocura_oss/observe.py#L344)
+2. **P1 · A worker can supply its parent's observation.** A parent running `train.py` held `X=2` and started an ordinary Python worker running the same file with `X=9`. With each of `-I`, `-E`, and `-S`, the parent skipped the reader, inherited the temporary `PYTHONPATH`, and the ledger recorded the worker's `9`. Leave the parent's environment intact when startup settings disable the reader. Accept runtime evidence only from the process Ocura launched. [Reader setup](../../src/ocura_oss/observe.py#L132) · [Report ownership](../../src/ocura_oss/_startup.py#L69)
+3. **P1 · Masked runtime values reach disk before filtering.** The child writes its observations to a temporary report. The recorder applies masking afterward. In an interrupted run with output capture disabled, the abandoned ledger verified successfully while the temporary report still contained the full synthetic masked argument. Apply the masking boundary before raw values can persist. Include interrupted cleanup in the regression check. [Child report writer](../../src/ocura_oss/_startup.py#L92) · [Recorder-side filter](../../src/ocura_oss/observe.py#L183)
 
-1. **P2 · Attached short options can override an observed argument.** The reader
-   recognizes an exact option token and misses the later `-b8`. Support this
-   form or report the value as uncertain. A regression test can check the record
-   against the value a real parser returns. [Argument reader](../../src/ocura_oss/observe.py)
-2. **P2 · File values lose their types.** Preserve the parsed TOML or JSON type
-   when recording and comparing a file value. A second check changed the quoted
-   ID `"00123"` to `"123"`. Numeric coercion marked the change as unchanged and
-   missed a contradiction with the child's old ID label. Known strings need exact
-   comparison. [File reader](../../src/ocura_oss/observe.py) · [Value comparison](../../src/ocura_oss/model.py)
+## Recheck of the eight original findings
 
-## File capture findings from source inspection
+The CLI fixture ran a real `argparse` script and read a real TOML file. The baseline printed `2 False`. The child printed `8 True`. On the updated commit, `compare --json` marked the raw batch argument uncertain, reported the parsed integer changing from 2 to 8, distinguished the file's boolean from its string, and reported the change in the boolean the script used.
 
-3. **P1 · Mapped files can resolve outside the project.** The documented
-   `file:` source reads a file under the project root. The implementation joins
-   the configured name to the root and immediately opens it. Validate that the
-   resolved target stays within the project, including for absolute paths,
-   parent-relative paths, and links. [File reader](../../src/ocura_oss/observe.py) · [Documented scope](../state-and-verification.md#observed-values)
-4. **P1 · Selecting a table can record nested sensitive values.** The sensitive-name
-   check examines the mapped key path. Selecting an entire table serializes its
-   descendants, so a credential under an ordinary settings table can enter the
-   record and default output without the explicit override required when mapping
-   that credential directly. Apply the check to nested keys or restrict composite
-   capture. [Source checks and file reader](../../src/ocura_oss/observe.py)
-
-## Other observed behavior
-
-| Area | Finding |
+| Original finding | Result on the updated commit |
 | --- | --- |
-| Script selection | `python -m py_compile train.py` activated the training mapping and failed when its config was missing. Direct compilation succeeded. Matching any command token also selects tools that take the script as an input file. [Section matching](../../src/ocura_oss/observe.py) |
-| Environment | After `os.putenv()` set a variable to `17`, the child printed `17` while the record reported it unset. Capture reads Python's cached `os.environ`, while the child inherits the native process environment. [Environment reader](../../src/ocura_oss/observe.py) · [Process launch](../../src/ocura_oss/runner.py) |
-| Label checks | A child labeled `scale=4` with the argument `--scale=-4` received no missing-value warning. The matcher also accepts the `4` in `1e-4`. Compare complete numeric literals for this hint. [Command comparison](../../src/ocura_oss/model.py) |
-| Mixed-version recovery | On disposable ledgers, both 0.8.0 and 0.9.0 discarded the observations when finalizing an unfinished attempt written by the reviewed commit. The resulting abandoned run passed current verification. Document which version must recover an observation-bearing attempt. [Recovery and compatibility](../state-and-verification.md) |
+| Attached short option | **Fixed for the reported case.** For `--batch 2 -b8`, `arg:` reports uncertainty and `argparse:` records the child's 8. |
+| File value types | **Fixed for two new runs.** Both `false` → `"false"` and the quoted ID `"00123"` → `"123"` register as changes. The previous ID label is flagged. Records from the first implementation have a compatibility gap below. |
+| File containment | **Fixed for the reviewed paths.** Absolute and parent-relative targets are rejected. The link case exercises a directory junction on Windows and a symlink on Linux. |
+| Nested credentials | **Fixed for the reviewed shapes.** The reader rejects a selected table and a list containing tables before launch. A mapped scalar remains readable. |
+| Selecting the executed script | **Fixed for the original case.** A single-word `train.py` section no longer activates for `python -m py_compile train.py`. Other interpreter forms still misidentify the target. |
+| Environment inheritance | **Partial.** The original `os.putenv()` case now agrees with the child for an ordinary value. The Windows traversal defect above and the capture-to-launch race below still produce wrong evidence. |
+| Numeric label hints | **Fixed for the reported cases.** A label of `4` is now reported absent for both `--scale=-4` and `--scale=1e-4`. |
+| Recovery across releases | **Documented limitation, verified.** Current recovery retained the pre-launch argument and environment values and marked the pending Python observation unfinished. Versions 0.8.0 and 0.9.0 both discarded the observations and produced an abandoned run that verified. The updated guide directs users to recover with the newer release. [Recovery guidance](../state-and-verification.md#earlier-releases) |
 
-## Verification on the reviewed commit
+## Other incorrect or missing observations
 
-On Windows, the core suite ran 463 tests with 4 skipped, and the migration suite
-ran 33 with 1 skipped. Both passed. All 13 observation tests passed on Python
-3.11, 3.12, and 3.13. Ruff lint and formatting, mypy, the release and distribution
-checks, and the observation tests against the installed wheel also passed.
-The CLI and compatibility checks above used separate temporary projects.
+| Priority | Reproduced behavior | Correction |
+| --- | --- | --- |
+| P2 | With only an `env:` mapping, a variable changed between journal creation and spawn. The record held `1` and the child received `2`. | Use the same native environment snapshot for the read and launch, including when no runtime reader is requested. [Launch environment](../../src/ocura_oss/observe.py#L139) |
+| P2 | `parse_args()` rejected an unknown option and raised `SystemExit`. The ledger nevertheless recorded its default of 10 from the internal `parse_known_args()` call. | Publish the outer parsing call's result after it returns successfully. Preserve direct uses of `parse_known_args()`. [Parser hooks](../../src/ocura_oss/_startup.py#L169) |
+| P2 | Two overlapping parser calls on different threads returned 2 and 8. The ledger recorded 8 even though both values were returned. | Track nesting per thread and reconcile completed calls before declaring a single value. [Shared nesting counter](../../src/ocura_oss/_startup.py#L143) |
+| P2 | For `--batch @args.txt`, the script's argument-file parser read 16 while `arg:` recorded the literal filename. | Apply the argument-file ambiguity check when the token occupies a mapped option's value position. [Argument scanning](../../src/ocura_oss/observe.py#L282) |
+| P2 | `python -- train.py --batch 8` ran the script and produced no observation. `python --version train.py --batch 8` only printed the interpreter version and still recorded batch 8. | Handle the end of interpreter options and interpreter modes that exit before executing a script. [Script selection](../../src/ocura_oss/observe.py#L230) |
+| P2 | An exact TOML section for `train model.py` failed to match a script executed under that filename. Splitting the section name on whitespace treated it as a launcher pattern. | Match the full section name against the actual script before interpreting it as multiple launcher tokens. [Section matching](../../src/ocura_oss/observe.py#L212) |
+| P2 | A baseline from `9a80cd3` read boolean `false`. A child from `4be8442` read string `"false"`. The scripts printed `False` and `True`, but the new comparison reported `unchanged`. This affects existing ledgers from the earlier development branch. | Treat equal text as inconclusive when a typed file observation is compared with a file observation whose original type was lost. [Observed comparison](../../src/ocura_oss/model.py#L1249) |
+
+## Verification
+
+| Check | Result |
+| --- | --- |
+| Full core suite, Windows CPython 3.12.6 | 476 run, 5 skipped, passed |
+| Full core suite, Ubuntu on WSL2, CPython 3.12.13 | 476 run, 3 skipped, passed |
+| Migration suite, Windows CPython 3.12.6 | 33 run, 1 skipped, passed |
+| Observation suite, Windows CPython 3.11.2 and 3.13.15 | 26 run per interpreter, 1 skipped per interpreter, passed |
+| Ruff lint and format, package and migration mypy checks | Passed |
+| Wheel and source distribution built from the reviewed commit | Release checks and Twine metadata validation passed |
+| Observation suite after separate installs of the wheel and source distribution, Windows CPython 3.12.6 | 26 run per install, 1 skipped per install, passed |
+
+The independent checks used temporary projects, real subprocesses, public CLI and Python entry points, and isolated copies of the earlier versions. The environment-race and interruption checks controlled the timing at launch and finalization. macOS and Python 3.14 were outside this review's test matrix.
