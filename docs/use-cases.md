@@ -38,8 +38,7 @@ source also matches 0.9.0, so `python -m pip install .` works for package develo
 
 The examples branch has its own CI checks, including PyTorch and JAX CPU workflows.
 Record the checked-out commit when retaining results you need to reproduce.
-The [0.8 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.8),
-[0.7 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.7), and
+The [0.8 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.8) and the
 [0.6.0 example snapshot](https://github.com/Protention/ocura-oss/tree/v0.6.0/examples/autoregressive)
 remain available with their matching package versions. 0.9 reads and records into
 ledgers written by 0.8; it does not read or convert formats from 0.7 and earlier.

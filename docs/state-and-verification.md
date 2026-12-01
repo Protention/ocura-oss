@@ -386,7 +386,7 @@ See the [Python API](python-api.md#storeread_verified_log) for usage and errors.
 
 Run records retain command arguments, outcomes, timing, return codes, declared parameters, log paths, byte counts, and log digests. Logs retain command output. Pathways retain branch reasons and effective declared parameters. An unfinished attempt retains the same command arguments and declared parameters as the run record it becomes.
 
-Environment values are inherited by the child process but are not serialized. Dependency versions, workspace contents, process memory, network activity, and external-system state are not recorded. The source revision is recorded only when [launch context](#optional-launch-context) is requested.
+Environment values are inherited by the child process but are not serialized, except variables mapped as [observed values](#observed-values). Dependency versions, workspace contents, process memory, network activity, and external-system state are not recorded. The source revision is recorded only when [launch context](#optional-launch-context) is requested.
 
 ### Optional launch context
 
@@ -406,6 +406,37 @@ Context is a description, not a guarantee:
 - A revision and file digests narrow down what ran. They do not make a command reproducible or restore a workspace.
 
 The `context` field is absent from a record written without these options.
+
+### Observed values
+
+A project can say where its values live in `ocura-oss.toml`, in the project root. Each section names a script, and each entry maps a parameter name to a source:
+
+```toml
+["train.py"]
+batch = "arg:--batch,-b"
+fast = "flag:--fast"
+lr = "file:config.toml:train.lr"
+seed = "env:SEED"
+```
+
+| Source | Records | When it is not there |
+| --- | --- | --- |
+| `arg:--NAME` | The option's value in the command, as `--NAME VALUE` or `--NAME=VALUE`. Several spellings are separated by commas, and the last one given wins | Not observed |
+| `flag:--NAME` | `true` when the command has the option | Not observed. It is not recorded as false, because another spelling may have set it |
+| `file:PATH:KEY` | The value at a dotted key in a `.toml` or `.json` file under the project root | The run stops before launch |
+| `env:NAME` | The variable the command inherits | Not observed |
+
+Ocura OSS reads the project; the project does not depend on Ocura OSS. The command, its environment, and its files are the same with and without the mapping. The values are frozen in the run record when the command launches, so later edits to a file do not change them.
+
+- A section applies to the first command token that is its path or ends with it: `train.py` covers `python src/train.py`. A command that no section names records nothing. A token inside a shell string, such as `bash -c "python train.py"`, is not found.
+- Options are read after that token and before any `--`. A value is not observed when a shorter form of its option is also present, such as `--bat` for `--batch`, because some parsers accept that. Map the shorter option too if it is a separate one. An alias that is not in the mapping cannot be recognized, so list every spelling.
+- A value is stored as text in the record's `observed` object, apart from `declared_parameters`, with its `source`. One that could not be observed has a null `value` and a `reason`, and no label is used in its place. The field is absent without a mapping, and earlier releases ignore it.
+- A mapping that cannot be understood stops the run before launch.
+- YAML is not read, because the standard library has no reader for it.
+
+An observed value is what the command was given. A program can still ignore it or replace it, and Ocura OSS does not look inside the program.
+
+An observed value is shown by `run`, `show`, and `compare`. A name that looks like a secret, such as `env:API_KEY`, is refused; write `env!:API_KEY` to record it anyway. A masked argument is never recorded.
 
 ### Keeping sensitive values out of records
 

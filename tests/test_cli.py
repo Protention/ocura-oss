@@ -350,7 +350,11 @@ class CliTests(unittest.TestCase):
         payload = json.loads(compare_json)
         self.assertEqual(payload["state"], "ready")
         self.assertIn("run_parameters", compare_json)
-        self.assertNotIn("command", compare_json)
+        self.assertNotIn("print('child')", compare_json + compare_text)
+        for flags in ((), ("--json",)):
+            code, shown, _ = self._run("compare", "--root", str(self.root), "--command", *flags)
+            self.assertEqual(code, 0)
+            self.assertIn("print('child')", shown)
 
         code, automatic_ready, _ = self._run("compare", "--root", str(self.root))
         self.assertEqual(code, 0)

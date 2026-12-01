@@ -466,6 +466,9 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     compare_parser.add_argument(
         "--json", action="store_true", help="print machine-readable JSON instead of text"
     )
+    compare_parser.add_argument(
+        "--command", action="store_true", help="also show the arguments that differ"
+    )
 
     verify_parser = subparsers.add_parser(
         "verify",
@@ -961,6 +964,8 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
             "stderr_log": record.stderr_log,
             "log_files": files,
         }
+        if record.observed is not None:
+            payload["observed"] = model.run_to_payload(record)["observed"]
         if storage_warnings:
             payload["storage_warnings"] = list(storage_warnings)
         _emit_json(payload)
@@ -990,6 +995,7 @@ def _print_run(execution: runner.RunExecution, files: dict[str, str]) -> None:
     print(f"pathway: {record.pathway_id}")
     print(f"outcome: {record.outcome.value}")
     print(f"duration: {record.duration_seconds:.6f}s")
+    _print_observed(record)
     if record.output_capture is model.OutputCapture.FULL:
         print(f"stdout log: {files.get('stdout', 'unavailable')}")
         print(f"stderr log: {files.get('stderr', 'unavailable')}")
@@ -1124,6 +1130,7 @@ def _show(args: argparse.Namespace) -> int:
     for child in inspected.children:
         print(f"child pathway: {child.id}  reason: {child.reason}")
     print(f"parameters: {json.dumps(dict(record.declared_parameters), ensure_ascii=True)}")
+    _print_observed(record)
     for stream in ("stdout", "stderr"):
         if record.output_capture is model.OutputCapture.FULL:
             print(f"{stream}: {files.get(stream, 'unavailable')}")
@@ -1136,6 +1143,12 @@ def _show(args: argparse.Namespace) -> int:
     print("verification: record and lineage checked; logs not checked")
     _print_note(inspected.note)
     return EXIT_OK
+
+
+def _print_observed(record: model.RunRecord) -> None:
+    for key, item in sorted((record.observed or {}).items()):
+        value = f"not observed: {item.reason}" if item.value is None else f"{item.value!a}"
+        print(f"observed: {key} {value} ({item.source})")
 
 
 def _print_note(note: model.Note | None) -> None:
@@ -1208,7 +1221,7 @@ def _compare(args: argparse.Namespace) -> int:
     source = None if args.source is None else state.resolve_id(args.source, "branch_point")
     result = branching.compare(state, source)
     if args.json:
-        _emit_json(result.to_dict())
+        _emit_json(result.to_dict(include_command=args.command))
         return EXIT_OK
     print(f"comparison: {result.state.value}")
     print(f"source branch point: {result.source_branch_point_id}")
@@ -1222,6 +1235,17 @@ def _compare(args: argparse.Namespace) -> int:
         print(f"  child run: {_run_phrase(child.child_run)}")
         if child.run_parameters is not None:
             print(f"  run parameters: {child.run_parameters.phrase()}")
+        if child.command is not None:
+            print(f"  command: {child.command.phrase(include_command=args.command)}")
+            for key, value in sorted(child.command.absent_parameters.items()):
+                print(f"  not in the command: {key}={value}")
+        if child.observed is not None:
+            print(f"  observed: {child.observed.phrase()}")
+            for key, sides in sorted(child.observed.contradicted.items()):
+                label, value = sides["label"], sides["observed"]
+                print(f"  label differs: {key}={label}, observed {value!a}")
+        if child.context is not None:
+            print(f"  context: {child.context.phrase()}")
     return EXIT_OK
 
 
