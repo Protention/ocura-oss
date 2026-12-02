@@ -20,8 +20,13 @@ This file records user-visible changes to Ocura OSS.
   `argparse` returned (`argparse:`). The program reports them as it exits, and only
   the process that was launched is believed. Its scripts need no changes, and its
   environment and import path are restored before they start.
-- Add `CommandDelta`, `ContextDelta`, `ObservedDelta`, and `Observed`, and `observed` on
-  `RunRecord` and `Attempt`.
+- Find runs by observed value with `runs --observed`, the MCP `runs` tool, and
+  `Store.list_runs(observed=...)`: a range (`lr=1e-5..3e-4`), a share (`lr=3e-4~5%`),
+  or values (`batch=32,64`). A float matches to six significant digits, so a `float32`
+  still matches the value it was given. The index keeps each run's observed values, and
+  its layout changes, so it is rebuilt once and 0.9 scans instead of using it.
+- Add `CommandDelta`, `ContextDelta`, `ObservedDelta`, `Observed`, and `ObservedFilter`,
+  and `observed` on `RunRecord` and `Attempt`.
 - Remove the `examples/0.7` branch and the link to it.
 
 ## 0.9.0 - 2026-11-22

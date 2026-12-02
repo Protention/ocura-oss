@@ -721,6 +721,33 @@ class ComparisonTests(ObserveTestCase):
         shown = output("show", ran["run_id"])
         self.assertIn("observed: batch '3' (arg:--batch)", shown)
         self.assertIn("observed: lr not observed: not set (env:OBSERVE_GONE)", shown)
+        self.assertIn(ran["run_id"], output("runs", "--observed", "batch=3"))
+        self.assertIn("runs not observed: 3", output("runs", "--observed", "lr=1"))
+
+    def test_observed_filters_take_ranges_shares_and_float_precision(self):
+        for text, value, expected in (
+            ("lr=1e-5..3e-4", "0.0003", True),
+            ("lr=1e-5..3e-4", "0.00031", False),
+            ("lr=..1e-3", "1e-9", True),
+            ("lr=1e-4..", "x", False),
+            ("lr=1e-4..", "1e-5", False),
+            ("lr=3e-4~5%", "0.000314", True),
+            ("lr=3e-4~5%", "0.0003155", False),
+            ("lr=0.1", "0.10000000149011612", True),
+            ("lr=0.1", "0.1001", False),
+            ("lr=1e5", "100000", True),
+            ("batch=32,64", "64", True),
+            ("batch=32", "32.0", True),
+            ("batch=32", "0032", False),
+            ("seed=12345678901234567890123", "12345678901234567890124", False),
+            ("fast=true", "True", False),
+            ("name=a~b", "a~b", True),
+        ):
+            with self.subTest(text=text, value=value):
+                self.assertEqual(model.ObservedFilter.parse(text).matches(value), expected)
+        for text in ("lr", "=3", "lr=", "lr=..", "lr=3..1", "lr=a..", "lr=3~-5%", "b=1,,2"):
+            with self.subTest(text=text), self.assertRaises(model.ValidationError):
+                model.ObservedFilter.parse(text)
 
 
 class RecoveryTests(ObserveTestCase):

@@ -32,6 +32,7 @@ class PublicSurfaceTests(unittest.TestCase):
                 "Note",
                 "Observed",
                 "ObservedDelta",
+                "ObservedFilter",
                 "Outcome",
                 "OutputCapture",
                 "ParameterDelta",

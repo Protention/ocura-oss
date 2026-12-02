@@ -462,7 +462,7 @@ temporary disk headroom. See [log compression](autocompression.md).
 ## `runs` and `show`
 
 ```text
-ocura-oss runs [--pathway ID] [--outcome OUTCOME] [--tag TAG] [--after ID]
+ocura-oss runs [--pathway ID] [--outcome OUTCOME] [--tag TAG] [--observed KEY=VALUE]... [--after ID]
                [--limit N | --all] [--json] [--root PATH]
 ocura-oss show ID [--command] [--json] [--root PATH]
 ```
@@ -475,10 +475,26 @@ accepts the recorded outcomes listed under `run`. `--tag` selects the runs carry
 one [tag](#note-and-tag). `--after` resumes strictly after
 a branch point, normally the previous page's `next_after`.
 
+`--observed` keeps the runs whose [observed values](state-and-verification.md#observed-values)
+match. Repeat it to require several:
+
+| Filter | Keeps |
+| --- | --- |
+| `lr=1e-5..3e-4` | A number in the range, ends included. `lr=..3e-4` and `lr=1e-5..` leave one end open |
+| `lr=3e-4~5%` | A number within 5% of 3e-4 |
+| `dropout=0.1` | The same number to six significant digits, so a `float32` that reports `0.10000000149011612` matches |
+| `batch=32,64` | Any of these. Whole numbers match exactly, so `batch=32` does not match 33, but does match `32.0` |
+| `fast=true` | Text that is not a number, exactly as recorded |
+
+A value is compared as a number whenever its text is one, whatever its type, and
+`0012` is not a number. A run in which a filtered value was not observed is never
+kept; `unobserved` counts such runs on every page, leaving out any that another filter
+rejects, and the text view prints `runs not observed: N`.
+
 JSON contains `runs` (the run summaries used by `compare`, plus `branch_point_id` and
 the run's `tags`),
 `next_after` (the last returned branch point ID when more matches exist, otherwise
-null), `unfinished_attempts`, `newer_runs`, and
+null), `unfinished_attempts`, `newer_runs`, `unobserved`, and
 `verification: {"scope": "records", "logs_checked": 0}`. `newer_runs` counts runs
 left out of the page because they [need a later version](state-and-verification.md#records-from-a-later-version)
 to read; the text view prints `runs not listed: N` when it is not zero.
@@ -970,7 +986,7 @@ Each tool runs the command of the same name and returns what it prints with `--j
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `runs` | `pathway`, `outcome`, `tag`, `after`, `limit` | The [`runs`](#runs-and-show) page |
+| `runs` | `pathway`, `outcome`, `tag`, `observed` (a list), `after`, `limit` | The [`runs`](#runs-and-show) page |
 | `show` | `run`, `command` | One run, as [`show`](#runs-and-show) |
 | `logs` | `run`, `stream`, `tail`, `search` | Text from one verified log |
 | `compare` | `from`, `command` | The [`compare`](#compare) result |

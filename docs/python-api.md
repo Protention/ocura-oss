@@ -801,13 +801,17 @@ anything.
 store.list_runs(
     *, pathway_id: str | None = None, outcome: Outcome | None = None,
     after: str | None = None, limit: int | None = 100, tag: str | None = None,
+    observed: Iterable[str | ObservedFilter] = (),
 ) -> RunPage
 store.inspect_run(run_id: str) -> RunInspection
 ```
 
 `RunPage` contains `runs: tuple[ListedRun, ...]`, `next_after: str | None`,
-`unfinished_attempts: int`, and `newer_runs: int`, the number of runs left out because
-they need a later version to read. Each `ListedRun` holds `branch_point_id: str`,
+`unfinished_attempts: int`, `newer_runs: int`, the number of runs left out because
+they need a later version to read, and `unobserved: int`, the number of runs left out
+only because a value in `observed` was not observed. `observed` takes the filters
+that [`runs --observed`](cli.md#runs-and-show) does, such as `"lr=1e-5..3e-4"`, and
+a malformed one raises `StoreError` with code `invalid_input`. Each `ListedRun` holds `branch_point_id: str`,
 `run: RunSummary`, and the run's `tags: tuple[str, ...]`. `RunInspection` contains
 `record: RunRecord`, `pathway: Pathway`, `branch_point: BranchPoint | None`,
 `children: tuple[Pathway, ...]`, and `note: Note | None`. These result
@@ -1570,6 +1574,18 @@ Observed(source: str, value: str | None, reason: str | None = None, type: str | 
 ```
 
 One [observed value](state-and-verification.md#observed-values). `source` is its mapping, such as `arg:--batch`. `value` is `None` when it could not be observed, and `reason` then says why. `type` is the Python type a file or program gave it, or `None`.
+
+### `ocura_oss.ObservedFilter`
+
+```python
+ObservedFilter(key: str, choices: tuple[str, ...] = (), low: str | None = None,
+               high: str | None = None, percent: str | None = None)
+ObservedFilter.parse(text: str) -> ObservedFilter
+```
+
+One filter for `Store.list_runs(observed=...)`. `parse` reads the forms that
+[`runs --observed`](cli.md#runs-and-show) takes and raises `ocura_oss.model.ValidationError` for any
+other. `matches(value)` says whether an observed value's text passes.
 
 ### `ocura_oss.ObservedDelta`
 

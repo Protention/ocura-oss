@@ -101,6 +101,58 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(self.listings(), expected)
         self.assertEqual(self.sql("SELECT COUNT(*) FROM points"), [(0,)])  # A later version's.
 
+    def test_observed_filters_read_the_index_and_check_the_records(self):
+        (self.root / "t.py").write_text("import sys\nsys.exit('--lr' not in sys.argv)\n")
+        mapping = '["t.py"]\nlr = "arg:--lr"\nseed = "arg:--seed"\n'
+        (self.root / "ocura-oss.toml").write_text(mapping)
+        made = [
+            run([sys.executable, "t.py", *(["--lr", lr] if lr else [])], root=self.root).record
+            for lr in ("1e-4", "3e-4", "1e-3", "1", None)
+        ]
+        self.store.annotate(made[-1].id, add=["unseen"])
+        self.store.annotate(made[0].id, add=["seen"])
+        other = next(
+            item.id for item in self.store.list_pathways() if item.id != made[0].pathway_id
+        )
+        # A run that needs a later version is left out.
+        path = self.store.runs_dir / f"{made[3].id}.json"
+        envelope = json.loads(path.read_text("utf-8"))
+        checksum = model.checksum_for(5, "run", envelope["payload"])
+        path.write_text(json.dumps({**envelope, "schema_version": 5, "checksum": checksum}))
+        # Filters, other options, and how many runs pass and were not observed.
+        asks = [
+            (["lr=1e-4..3e-4"], {}, (2, 1)),
+            (["lr=1e-3~1%"], {}, (1, 1)),
+            (["lr=1.."], {}, (0, 1)),
+            (["lr=1e-4..3e-4", "seed=1"], {}, (0, 3)),  # They would pass, were seed observed.
+            (["lr=5"], {"outcome": model.Outcome.FAILED}, (0, 1)),
+            (["lr=5"], {"outcome": model.Outcome.PASSED}, (0, 0)),
+            (["lr=5"], {"pathway_id": other}, (0, 0)),
+            (["lr=5"], {"tag": "unseen"}, (0, 1)),
+            (["lr=5"], {"tag": "seen"}, (0, 0)),
+        ]
+
+        def pages():
+            store = Store(self.root)
+            return [store.list_runs(observed=ask, **given).to_dict() for ask, given, _ in asks]
+
+        with mock.patch.dict(os.environ, {"OCURA_OSS_INDEX": "off"}):
+            expected = pages()
+        counts = [(len(page["runs"]), page["unobserved"]) for page in expected]
+        self.assertEqual(counts, [count for *_, count in asks])
+        self.assertEqual(pages(), expected)
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM runs WHERE observed LIKE '%lr%'"), [(4,)])
+        self.sql("DROP TABLE runs")
+        self.sql("PRAGMA user_version = 1")  # As 0.9 left it.
+        self.assertEqual(pages(), expected)
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM runs WHERE observed LIKE '%lr%'"), [(4,)])
+        self.sql("""UPDATE runs SET observed = '{"lr": "5"}'""")
+        # The index chooses runs whose records say otherwise, so they are scanned instead.
+        with mock.patch.object(index.Index, "discard"):
+            self.assertEqual(Store(self.root).list_runs(observed=["lr=5"]).runs, ())
+        self.assertEqual(Store(self.root).list_runs(observed=["lr=5"]).runs, ())
+        self.assertEqual(pages(), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

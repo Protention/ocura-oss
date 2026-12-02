@@ -67,6 +67,11 @@ _TOOLS = {
             "pathway": _text("Only runs on this pathway (pathway-... or a unique prefix)."),
             "outcome": _text("Only this outcome.", enum=[item.value for item in model.Outcome]),
             "tag": _text("Only runs carrying this tag."),
+            "observed": {
+                "type": "array",
+                "items": _text("KEY=8, KEY=32,64, KEY=1e-5..3e-4, or KEY=3e-4~5%."),
+                "description": "Only runs whose observed values match every filter.",
+            },
             "after": _text("Continue after this branch point: the last page's next_after."),
             "limit": {"type": "integer", "description": "Page size, 1 to 1000. Default 100."},
         },
@@ -243,7 +248,9 @@ class Server:
         if self._archive:
             argv.append("--archive")
         for key, value in arguments.items():
-            if key not in _POSITIONAL and value is not False:
+            if isinstance(value, list) and key not in _POSITIONAL:
+                argv += [f"--{key}={item}" for item in value]
+            elif key not in _POSITIONAL and value is not False:
                 argv.append(f"--{key}" if value is True else f"--{key}={value}")
         given = [arguments[key] for key in ("run", "text") if key in arguments]
         if given:  # After `--` a value is never read as an option.
