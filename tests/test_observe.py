@@ -4,6 +4,7 @@
 
 import argparse
 import contextlib
+import dataclasses
 import io
 import itertools
 import json
@@ -11,11 +12,12 @@ import os
 import sys
 import tempfile
 import unittest
+import venv
 from pathlib import Path
 from unittest import mock
 
 import ocura_oss
-from ocura_oss import cli, observe, runner
+from ocura_oss import cli, model, observe, runner
 from ocura_oss.store import Store, StoreError
 
 ECHO = "import json, os, sys; print(json.dumps([sys.argv[1:], sorted(os.environ.items())]))"
@@ -37,6 +39,10 @@ class ObserveTestCase(unittest.TestCase):
         return ocura_oss.run(
             [sys.executable, "train.py", *arguments], root=self.root, **options
         ).record
+
+    def logs(self, record):
+        read = Store(self.root).read_verified_log
+        return [read(record.id, stream=stream) for stream in ("stdout", "stderr")]
 
     def run_train_point(self):
         return ocura_oss.run([sys.executable, "train.py"], root=self.root).branch_point.id
@@ -89,6 +95,7 @@ class SourceTests(ObserveTestCase):
             (["--fast", "--no-f"], absent, unsure),
             (["--fast", "-fast"], absent, unsure),
             (["--batch", "2", "@more.txt", "--fast"], unsure, unsure),
+            (["--batch", "@more.txt"], unsure, unsure),
             (["--batch", "2", "--out", "-1", "-", "-v"], "2", absent),
         ):
             with self.subTest(arguments=arguments):
@@ -225,8 +232,43 @@ class SourceTests(ObserveTestCase):
         self.addCleanup(os.unsetenv, "OBSERVE_NATIVE")
         self.assertNotIn("OBSERVE_NATIVE", os.environ)
         self.assertEqual(self.seen(self.run_train()), {"x": "17"})
+        execute = runner._execute
+
+        def later(*arguments):
+            os.putenv("OBSERVE_NATIVE", "18")
+            return execute(*arguments)
+
+        # What changes after it was read does not reach the command.
+        with mock.patch.object(runner, "_execute", later):
+            record = self.run_train()
+        self.assertEqual(self.seen(record), {"x": "17"})
+        self.assertIn(b'["OBSERVE_NATIVE", "17"]', self.logs(record)[0])
         os.unsetenv("OBSERVE_NATIVE")
         self.assertEqual(self.seen(self.run_train()), {"x": "not set"})
+
+    def test_an_environment_that_cannot_be_kept_exactly_is_left_alone(self):
+        self.map('e = "env:A"', 'x = "var:X"')
+        with mock.patch.object(observe, "environment", return_value=None):
+            record = self.run_train()
+        self.assertEqual(set(self.seen(record).values()), {"the environment could not be read"})
+        self.assertEqual(record.outcome.value, "passed")
+
+    @unittest.skipUnless(sys.platform == "linux", "execve can pass any entries")
+    def test_unusual_environment_entries_are_not_rebuilt(self):
+        code = "import sys; from ocura_oss import observe; sys.exit(observe.environment() is None)"
+        source = str(Path(observe.__file__).parents[1]).encode()
+        for extra, refused in (([], 0), ([b"A=1", b"A=2"], 1), ([b"A"], 1), ([b"==A"], 1)):
+            import ctypes
+
+            entries = [b"PYTHONPATH=" + source, *extra]
+            arguments = [sys.executable.encode(), b"-c", code.encode()]
+            lists = [(ctypes.c_char_p * (len(x) + 1))(*x, None) for x in (arguments, entries)]
+            child = os.fork()
+            if child == 0:
+                ctypes.CDLL(None).execve(arguments[0], *lists)
+                os._exit(9)
+            status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+            self.assertEqual(status, refused, extra)
 
     @unittest.skipIf(os.name == "nt", "Windows variables are always text")
     def test_a_value_that_is_not_text_is_not_recorded(self):
@@ -292,20 +334,39 @@ class ProgramTests(ObserveTestCase):
         self.assertEqual(seen, ("numpy.float32", "0.5"))
 
     def test_only_the_program_itself_reports_and_only_if_it_exits(self):
-        ended, unread = "the program did not exit normally", "Python did not load the reader"
+        ended = "the program did not exit normally"
+        unread = "Python was started in a way that ignores the reader, such as -I, -E, or -S"
         eight = ("int", "8")
         worker = "import subprocess, sys; X = 8; subprocess.run([sys.executable, '-c', 'X = 9'])"
+        same_file = (
+            "import subprocess, sys\nX = len(sys.argv)\n"
+            "if X == 1: subprocess.run([sys.executable, 'train.py', 'worker'])"
+        )
         for body, launch, expected in (
             ("X = 8; raise SystemExit(3)", ["train.py"], eight),
             ("X = 8; raise RuntimeError", ["train.py"], eight),
             ("import os; X = 8; os.chdir('..')", ["train.py"], eight),
             (worker, ["train.py"], eight),
             ("import os; X = 8; os._exit(0)", ["train.py"], ended),
-            ("X = 8", ["-I", "train.py"], unread),
-            ("X = 8", ["-S", "train.py"], unread),
+            # A worker must not inherit the reader that its parent skipped.
+            *((same_file, [flag, "train.py"], unread) for flag in ("-I", "-E", "-uS")),
         ):
             with self.subTest(body=body, launch=launch):
                 self.assertEqual(self.program(body, launch=launch)[1], expected)
+        # Were the reader skipped for a reason that cannot be foreseen, a worker that
+        # loads it is still not the process that was launched.
+        venv.create(self.root / "venv")
+        folder = self.root / "venv" / ("Scripts" if os.name == "nt" else "bin")
+        pythons = (sys.executable, str(folder / ("python.exe" if os.name == "nt" else "python")))
+        for python in pythons:
+            for flag, expected in (("-I", "another process ran Python"), ("-u", ("int", "1"))):
+                with (
+                    self.subTest(python=python, flag=flag),
+                    mock.patch.object(observe, "_unreported", return_value=""),
+                    mock.patch.object(sys, "executable", python),
+                ):
+                    seen = self.program(same_file, launch=[flag, "train.py"])[1]
+                    self.assertEqual(seen, expected)
         fork = "import os, sys; X = 8\nif os.fork() == 0: X = 9; sys.exit()\nos.wait(); os._exit(0)"
         if hasattr(os, "fork"):
             self.assertEqual(self.program(fork)[1], ended)
@@ -319,6 +380,20 @@ class ProgramTests(ObserveTestCase):
         swapped = "import sys, types\nsys.modules['__main__'] = types.ModuleType('__main__')"
         self.assertEqual(self.program(swapped)[1], "another program ran")
         self.map('x = "var:X"', section=f"{Path(sys.executable).name} cProfile train.py")
+        for command, start, reason in (
+            (["python", "train.py"], 1, ""),
+            (["./train.py"], 0, "Python does not run the script directly"),
+            (["python", "train.py", "a"], 1, ""),
+            (["py", "dashed.py"], 1, unread),
+            (["python", "dashed.py"], 1, ""),
+        ):
+            (self.root / "dashed.py").write_text("#! python -I\nX = 8", "utf-8")
+            self.assertEqual(observe._unreported(self.root, command, start, ()), reason)
+        self.assertEqual(observe._unreported(self.root, ["python", "train.py"], 1, [1]), "masked")
+        (self.root / "python313._pth").touch()
+        embedded = [str(self.root / "python.exe"), "train.py"]
+        found = observe._unreported(self.root, embedded, 1, ())
+        self.assertEqual(found, unread if os.name == "nt" else "")
         command = [sys.executable, "-m", "cProfile", "-o", "out", "train.py"]
         seen = self.seen(ocura_oss.run(command, root=self.root).record)
         self.assertEqual(seen, {"x": "Python does not run the script directly"})
@@ -345,6 +420,7 @@ class ProgramTests(ObserveTestCase):
         mixed = parser + "p.add_argument('r', nargs='*')\np.parse_intermixed_args()"
         seen = self.program(mixed, "a", "--x", "1", "b", source="argparse:x")[1]
         self.assertEqual(seen, ("str", "1"))
+        self.assertEqual(self.program(mixed, "--y", source="argparse:x")[1], absent)
         nested = (
             "class Load(argparse.Action):\n"
             " def __call__(self, *_): p.parse_args(['--x', '9'])\n"
@@ -352,6 +428,23 @@ class ProgramTests(ObserveTestCase):
         )
         seen = self.program(parser + nested, "--load", "a", "--x", "1", source="argparse:x")[1]
         self.assertEqual(seen, ("str", "1"))
+        known = parser + "p.set_defaults(x=1)\n"
+        for call, expected in (("parse_args", absent), ("parse_known_args", ("int", "1"))):
+            seen = self.program(f"{known}p.{call}()", "--no", source="argparse:x")[1]
+            self.assertEqual(seen, expected)
+        threads = (
+            "import argparse, threading\none, two = threading.Event(), threading.Event()\n"
+            "class Wait(argparse.Action):\n"
+            " def __call__(self, parser, namespace, x, option=None):\n"
+            "  namespace.x = x\n"
+            "  if x == '2': one.set(); two.wait(20)\n"
+            "def run(x):\n p = argparse.ArgumentParser()\n"
+            " p.add_argument('--x', action=Wait); p.parse_args(['--x', x])\n"
+            "t = threading.Thread(target=run, args=('2',)); t.start(); one.wait(20)\n"
+            "run('8'); two.set(); t.join()"
+        )
+        seen = self.program(threads, source="argparse:x")[1]
+        self.assertEqual(seen, "argparse returned different values")
         twice = parser + "for x in '12': p.parse_args(['--x', x])"
         seen = self.program(twice, source="argparse:x")[1]
         self.assertEqual(seen, "argparse returned different values")
@@ -364,7 +457,8 @@ class ProgramTests(ObserveTestCase):
         own.mkdir()
         body = (
             "import os, sys\nX = 1\n"
-            "print(sorted(os.environ.items()), sys.path, sorted(sys.path_importer_cache))\n"
+            "print(ascii((sorted(os.environ.items()), sys.path)))\n"
+            "print(sorted(sys.path_importer_cache))\n"
             "print(sorted(set(sys.modules) - {'atexit'}), len(sys.meta_path))\n"
             "import argparse, json\nprint(argparse.X, json.X, len(sys.meta_path))\n"
         )
@@ -378,25 +472,29 @@ class ProgramTests(ObserveTestCase):
                 (own / "sitecustomize.py").write_text(site, "utf-8")
             with self.subTest(site=site, path=path), mock.patch.dict(os.environ):
                 os.environ.pop("PYTHONPATH", None)
+                # Windows stores characters like these in two units.
+                os.environ.update({"A": "\U0001f680", "A\U0001f9d1": "a\U0010ffff=", "B": "="})
+                if os.name == "nt":
+                    os.environ["C"] = "\ud800"  # Windows keeps half a pair
                 if path is not None:
                     os.environ["PYTHONPATH"] = path
                 outputs = []
+                (self.root / "train.py").write_text(body, "utf-8")
+                (self.root / observe.FILE_NAME).unlink(missing_ok=True)
+                outputs.append(self.logs(self.run_train()))
                 for source, expected in (
-                    ("env:OBSERVE_GONE", "not set"),
+                    ("env:A", (None, "\U0001f680")),
                     ("var:X", ("int", "1")),
                     ("argparse:x", "argparse did not return it"),
                 ):
                     record, seen = self.program(body, source=source)
                     self.assertEqual(seen, expected)
-                    logs = (
-                        Store(self.root).read_verified_log(record.id, stream=stream)
-                        for stream in ("stdout", "stderr")
-                    )
-                    outputs.append(list(logs))
+                    outputs.append(self.logs(record))
                 self.assertEqual(outputs[1], outputs[0])
+                self.assertEqual(outputs[2], outputs[0])
                 # The finder that waits for argparse is the one difference, until it is imported.
-                self.assertEqual(outputs[2][0].splitlines()[2], outputs[0][0].splitlines()[2])
-                self.assertEqual(outputs[2][1], outputs[0][1])
+                self.assertEqual(outputs[3][0].splitlines()[3], outputs[0][0].splitlines()[3])
+                self.assertEqual(outputs[3][1], outputs[0][1])
 
     def test_a_masked_argument_is_not_reported_by_the_program(self):
         quoted = "a\\b'c"
@@ -407,13 +505,35 @@ class ProgramTests(ObserveTestCase):
             ("'<' + sys.argv[1]", quoted),
             ("['<', sys.argv[1]]", quoted),
             ("sys.argv[1][:3]", "0012345"),
+            ("f'{float(sys.argv[1]):e}'", "0012345"),
+            ("str(int(sys.argv[1])) + 'e'", "0012345"),
+            ("abs(float(sys.argv[1]))", "-12345"),
         ):
             with self.subTest(value=value):
                 body = f"import sys; sys.argv[1] = sys.argv[1].replace('--key=', '')\nX = {value}"
                 self.assertEqual(self.program(body, secret, masked_arguments=[2])[1], "masked")
 
+    def test_a_masked_argument_is_not_written_before_the_record_is(self):
+        written, folders = [], []
+
+        def stop(launch):
+            folders.append(Path(launch.folder))
+            files = [path for path in folders[0].rglob("*") if path.is_file()]
+            written.extend(path.read_bytes() for path in files)
+            raise KeyboardInterrupt
+
+        body = "import sys; X = 'key=' + sys.argv[1]"
+        with (
+            mock.patch.object(observe.Launch, "observed", stop),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.program(body, "hidden-7", masked_arguments=[2], capture=False)
+        self.assertTrue(any(b"'masked'" in data for data in written))
+        self.assertFalse(any(b"hidden-7" in data for data in written))
+        self.assertFalse(folders[0].exists())
+
     def test_a_reader_that_cannot_be_prepared_does_not_stop_the_run(self):
-        with mock.patch.object(observe, "_prepare", side_effect=OSError):
+        with mock.patch.object(tempfile, "TemporaryDirectory", side_effect=OSError):
             record, seen = self.program("X = 8")
         self.assertEqual((record.outcome.value, seen), ("passed", "Python did not load the reader"))
 
@@ -443,6 +563,21 @@ class SectionTests(ObserveTestCase):
             (train, ["python3.12", "-u", "-Xdev", "-W", "error", train], 5),
             (train, ["py", "-3.13", train], 2),
             (train, [py, "-Wcm", train], 2),
+            (train, [py, "--", train], 2),
+            (train, [py, "-u", "--", train], 3),
+            (train, ["py", "-V:Company/cm", train], 2),
+            (train, ["py", "-3", "-u", train], 3),
+            (train, [py, "--check-hash-based-pycs", "always", train], 3),
+            (train, [py, "--", "-"], None),
+            (train, [py, "--"], None),
+            (train, [py, "--version", train], None),
+            (train, [py, "--help-all", train], None),
+            (train, [py, "-V", train], None),
+            (train, [py, "-uh", train], None),
+            (train, [py, "-?", train], None),
+            (train, ["py", "-0p", train], None),
+            (train, ["py", "--list", train], None),
+            ("train model.py", [py, "src/train model.py"], 1),
             (train, ["/opt/python3.14t", train], 1),
             (train, ["./train.py"], 0),
             (train, [py, "-m", "py_compile", train], None),
@@ -456,6 +591,7 @@ class SectionTests(ObserveTestCase):
             (train, [py], None),
             ("pkg.train", [py, "-um", "pkg.train"], 2),
             ("torchrun train.py", ["bin/torchrun", "--nproc", "4", train], 3),
+            ("torchrun train.py", [py, train], None),
             ("uv run train.py", ["uv.exe", "run", train], 2),
             ("uv run train.py", ["uv", train, "run"], None),
             ("x x", ["x"], None),
@@ -489,6 +625,25 @@ class ComparisonTests(ObserveTestCase):
             "changed batch (2 -> 8); unknown seed (not observed -> not observed);"
             " unchanged lr=3e-4",
         )
+
+    def test_text_without_a_type_is_not_called_the_same_as_a_value_with_one(self):
+        def delta(*observed):
+            records = [dataclasses.replace(record, observed={"x": item}) for item in observed]
+            return model.observed_delta(*records).phrase()
+
+        record = self.run_train()
+        text, file = model.Observed("arg:-x", "8"), model.Observed("file:c.toml:x", "8")
+        typed = dataclasses.replace(file, type="str")
+        for one, two, expected in (
+            (file, typed, "unknown x (8 -> 8)"),
+            (file, file, "unknown x (8 -> 8)"),
+            (text, text, "unchanged x=8"),
+            (file, dataclasses.replace(typed, value="8.0"), "unknown x (8 -> 8.0)"),
+            (file, dataclasses.replace(typed, value="9"), "changed x (8 -> 9)"),
+        ):
+            self.assertEqual(delta(one, two), expected)
+        remapped = "unknown x (8 -> 8); x was read from a different source"
+        self.assertEqual(delta(text, typed), remapped)
 
     def test_compare_keeps_the_type_a_file_gives_a_value(self):
         config = self.root / "config.toml"
