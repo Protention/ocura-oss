@@ -299,6 +299,14 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     runs_parser.add_argument("--outcome", choices=[item.value for item in model.Outcome])
     runs_parser.add_argument("--tag", metavar="TAG", help="only runs carrying this tag")
     runs_parser.add_argument(
+        "--observed",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="only runs whose observed value matches: KEY=8, KEY=32,64,"
+        " KEY=1e-5..3e-4, or KEY=3e-4~5%%; repeat for several",
+    )
+    runs_parser.add_argument(
         "--after", metavar="ID", help="continue after this branch point: a page's next_after"
     )
     page_size = runs_parser.add_mutually_exclusive_group()
@@ -1086,6 +1094,7 @@ def _runs(args: argparse.Namespace) -> int:
         after=None if args.after is None else state.resolve_id(args.after, "branch_point"),
         limit=None if args.all else args.limit,
         tag=args.tag,
+        observed=args.observed,
     )
     if args.json:
         _emit_json(page.to_dict())
@@ -1103,6 +1112,8 @@ def _runs(args: argparse.Namespace) -> int:
             print(f"unfinished attempts: {page.unfinished_attempts} (may finish behind this page)")
         if page.newer_runs:
             print(f"runs not listed: {page.newer_runs} (need a newer ocura-oss; see `verify`)")
+        if page.unobserved:
+            print(f"runs not observed: {page.unobserved} (a filtered value was not observed)")
         print("verification: records checked; logs not checked")
     return EXIT_OK
 

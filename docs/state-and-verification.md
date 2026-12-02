@@ -81,11 +81,14 @@ Version 0.8 ignores the `notes/` directory.
 cache, not part of the ledger: verification and the manifest ignore it, and deleting
 it loses nothing.
 
-It records where each branch point falls in finish order, so `runs` and `show` open
-only the records they return instead of every one. For example, `runs --limit 20` on
-a ledger of 20,000 runs reads about 20 branch point records where a scan reads 20,000.
-Every run those commands return is still read from its JSON record and checked, so a
-wrong index cannot change what a run says.
+It records where each branch point falls in finish order, and each run's
+[observed values](#observed-values), so `runs` and `show` open only the records they
+return instead of every one. For example, `runs --limit 20` on a ledger of 20,000 runs
+reads about 20 branch point records where a scan reads 20,000, and `runs --observed`
+compares the values in the index instead of opening every run record. Every run those
+commands return is still read from its JSON record and checked, so a wrong index cannot
+change what a run says. A run whose record does not match a filter it was chosen by
+drops the index, and the command scans instead.
 
 Each row is tied to its record file's size and modification time. A record that is
 new or changed is read again the next time `runs` or `show` is used; `run` itself
@@ -438,7 +441,7 @@ Ocura OSS reads the project; the project does not depend on Ocura OSS. A script 
 - Numbers, strings, booleans, nulls, dates, and lists of those other than dates are recorded, up to 64 KiB. A table is not, because it can hold values that nobody named: map one of its keys.
 - A mapping that cannot be understood, or a file outside the project root, stops the run before launch. Links are followed before that is checked. YAML is not read, because the standard library has no reader for it.
 
-An observed value is shown by `run`, `show`, and `compare`. A name that looks like a secret, such as `env:API_KEY`, is refused; write `env!:API_KEY` to record it anyway. A masked argument is never recorded, and a value that a program reports is left out, before it leaves the program, when it contains one or is the same number. A program on Python before 3.10 reports nothing when the command has a masked argument. Other values derived from a masked argument cannot be recognized.
+An observed value is shown by `run`, `show`, and `compare`, and `runs --observed` finds runs by [a value or range](cli.md#runs-and-show). A name that looks like a secret, such as `env:API_KEY`, is refused; write `env!:API_KEY` to record it anyway. A masked argument is never recorded, and a value that a program reports is left out, before it leaves the program, when it contains one or is the same number. A program on Python before 3.10 reports nothing when the command has a masked argument. Other values derived from a masked argument cannot be recognized.
 
 #### What each source shows
 

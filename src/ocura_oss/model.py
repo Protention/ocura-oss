@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import datetime
+import decimal
 import enum
 import hashlib
 import json
@@ -407,6 +408,83 @@ class Observed:
     value: str | None
     reason: str | None = None
     type: str | None = None
+
+
+@dataclass(frozen=True)
+class ObservedFilter:
+    """Which observed values a listing keeps, read from text such as ``lr=1e-5..3e-4``.
+
+    One of ``choices`` must match. Whole numbers match exactly, and other numbers to
+    six significant digits, or within ``percent`` of the choice. ``low`` and ``high``
+    bound a range, ends included. Text that is not a number matches exactly.
+    """
+
+    key: str
+    choices: tuple[str, ...] = ()
+    low: str | None = None
+    high: str | None = None
+    percent: str | None = None
+
+    @classmethod
+    def parse(cls, text: str) -> ObservedFilter:
+        """Read ``KEY=VALUE``, ``KEY=A,B``, ``KEY=LOW..HIGH``, or ``KEY=VALUE~N%``."""
+        key, _, wanted = text.partition("=")
+        low, dots, high = wanted.partition("..")
+        near, tilde, percent = wanted.rpartition("~")
+        if dots:
+            found, numbers = cls(key, low=low or None, high=high or None), [low, high]
+        elif tilde and percent.endswith("%"):
+            found, numbers = cls(key, (near,), percent=percent[:-1]), [near, percent[:-1]]
+        else:
+            found, numbers = cls(key, tuple(wanted.split(","))), []
+        given = [_decimal(item) for item in numbers if item or not dots]
+        if (
+            not key
+            or not all(found.choices)
+            or (dots and not given)
+            or None in given
+            or (dots and len(given) == 2 and given[0] > given[1])  # type: ignore[operator]
+            or (found.percent is not None and given[1] < 0)  # type: ignore[operator]
+        ):
+            raise ValidationError(
+                f"observed filter {text!a} must be KEY=VALUE, KEY=A,B, KEY=LOW..HIGH,"
+                " or KEY=VALUE~N%, with numbers for a range or a share"
+            )
+        return found
+
+    def matches(self, value: str) -> bool:
+        """Whether an observed *value* passes."""
+        number = _decimal(value)
+        if self.low is not None or self.high is not None:
+            low, high = _decimal(self.low or ""), _decimal(self.high or "")
+            above = low is None or (number is not None and number >= low)
+            return number is not None and above and (high is None or number <= high)
+        for choice in self.choices:
+            wanted = _decimal(choice)
+            if number is None or wanted is None:
+                if value == choice:
+                    return True
+            elif self.percent is None and _WHOLE.fullmatch(value) and _WHOLE.fullmatch(choice):
+                if number == wanted:
+                    return True
+            else:
+                share = decimal.Decimal(self.percent or "1e-6") / (100 if self.percent else 1)
+                # Rounding the difference cannot matter at six digits.
+                with decimal.localcontext(_WIDE):
+                    if abs(number - wanted) <= share * abs(wanted):
+                        return True
+        return False
+
+
+_WHOLE = re.compile(r"[-+]?[0-9]+")
+_WIDE = decimal.Context(Emax=decimal.MAX_EMAX, Emin=decimal.MIN_EMIN)
+
+
+def _decimal(text: str) -> decimal.Decimal | None:
+    """Return the number *text* writes, or None. 0012 is not a number."""
+    if not _NUMBER.fullmatch(text) or _PADDED.match(text):
+        return None
+    return decimal.Decimal(text)
 
 
 @dataclass(frozen=True)
