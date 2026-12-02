@@ -17,8 +17,9 @@ This file records user-visible changes to Ocura OSS.
   `observed` field that 0.8 and 0.9 ignore; recover an unfinished attempt with this
   release, because they drop it.
 - Observe the values a Python program held: a module variable (`var:`), or what
-  `argparse` returned (`argparse:`). The program reports them as it exits. Its scripts
-  need no changes, and its environment and import path are restored before they start.
+  `argparse` returned (`argparse:`). The program reports them as it exits, and only
+  the process that was launched is believed. Its scripts need no changes, and its
+  environment and import path are restored before they start.
 - Add `CommandDelta`, `ContextDelta`, `ObservedDelta`, and `Observed`, and `observed` on
   `RunRecord` and `Attempt`.
 - Remove the `examples/0.7` branch and the link to it.

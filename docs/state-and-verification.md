@@ -433,16 +433,16 @@ epochs = "argparse:epochs"
 Ocura OSS reads the project; the project does not depend on Ocura OSS. A script imports nothing, and runs the same without it. The command and its files are the same with and without the mapping.
 
 - A section with one word applies when the command runs it: the program itself, or the script or module that Python runs. `train.py` covers `python -u src/train.py`, and `pkg.train` covers `python -m pkg.train`. A script that is another program's input, as in `python -m py_compile train.py`, is not covered.
-- A section with several words names a launcher and then, in order, tokens after it: `["torchrun train.py"]` covers `torchrun --nproc 4 train.py`. A command that no section names records nothing. Nothing inside a shell string, such as `bash -c "python train.py"`, is found.
+- A section with several words names a script with those words, or else a launcher and then, in order, tokens after it: `["torchrun train.py"]` covers `torchrun --nproc 4 train.py`. A command that no section names records nothing. Nothing inside a shell string, such as `bash -c "python train.py"`, is found.
 - A value is stored as text in the record's `observed` object, apart from `declared_parameters`, with its `source`. Its `type` is the Python type a file or program gives it, and null for an argument or variable of the environment, whose type only the command decides. One that could not be observed has a null `value` and a `reason`, and no label is used in its place.
 - Numbers, strings, booleans, nulls, dates, and lists of those other than dates are recorded, up to 64 KiB. A table is not, because it can hold values that nobody named: map one of its keys.
 - A mapping that cannot be understood, or a file outside the project root, stops the run before launch. Links are followed before that is checked. YAML is not read, because the standard library has no reader for it.
 
-An observed value is shown by `run`, `show`, and `compare`. A name that looks like a secret, such as `env:API_KEY`, is refused; write `env!:API_KEY` to record it anyway. A masked argument is never recorded, and a value that a program reports is left out when it contains one or is the same number. Other values derived from a masked argument cannot be recognized.
+An observed value is shown by `run`, `show`, and `compare`. A name that looks like a secret, such as `env:API_KEY`, is refused; write `env!:API_KEY` to record it anyway. A masked argument is never recorded, and a value that a program reports is left out, before it leaves the program, when it contains one or is the same number. A program on Python before 3.10 reports nothing when the command has a masked argument. Other values derived from a masked argument cannot be recognized.
 
 #### What each source shows
 
-`arg:`, `flag:`, `file:`, and `env:` record what the command was given, frozen when it launches. A program can still ignore or replace it. `var:` and `argparse:` record what a Python program held.
+`arg:`, `flag:`, `file:`, and `env:` record what the command was given, frozen when it launches: a command with `env:`, `var:`, or `argparse:` entries is launched with the same copy of the environment that was read. Nothing is observed from an environment that cannot be copied exactly, such as one that repeats a name, and the command inherits it as usual. A program can still ignore or replace a value. `var:` and `argparse:` record what a Python program held.
 
 Options are read from the tokens after the script and before any `--`. Only the command's own parser knows what they mean, so a value is not observed when another token might set it: a shorter form (`--bat`), another spelling (`-batch`, `--batch_size` for `--batch-size`), a joined short option (`-b8`, `-vb8`, `-b=8`), `--no-NAME`, or an argument file (`@NAME`). Map such an option too if it is a separate one. Three things cannot be recognized: an alias that is not in the mapping, an option that takes several values, and an option that the parser reads as the value of the one before it. `argparse:` has none of these limits.
 
@@ -450,10 +450,12 @@ A Python program reports its own values as it exits, which has these limits:
 
 - `var:` gives the last value, not each value it had. A variable inside a function cannot be read; `argparse:` can, because it keeps what was returned.
 - Reading an attribute is what Python does for `config.train.lr`, so a property or `__getattr__` runs. A dictionary or module is looked into directly.
-- Nothing is observed after `os._exit`, a crash, or a forced stop, and with `python -I`, `-E`, or `-S`. Python must run the script directly, so a section that names a launcher reports nothing this way. Only the process that was launched reports, never its workers.
-- `argparse:` is not observed when two calls returned different values. A library that changes the values after `argparse` returns them, such as one that merges a configuration file, is not followed.
+- Nothing is observed after `os._exit`, a crash, or a forced stop, and when Python ignores the reader: with `-I`, `-E`, or `-S`, those options in the first line of a script that `py` runs, or an embedded Python with a `._pth` file. The reader is not added where this can be seen beforehand, so a worker cannot load it instead.
+- Python must be given the script, as in `python train.py`. A section that names a launcher, or a script run by its own `#!` line as `./train.py`, reports nothing this way.
+- Only the process that was launched reports, never its workers. `py` in an activated virtual environment starts Python two processes away and is not observed; use `python`.
+- `argparse:` is not observed when two calls returned different values, in one thread or several, or when the parser rejected the command. A library that changes the values after `argparse` returns them, such as one that merges a configuration file, is not followed.
 
-For these two sources only, Ocura OSS adds a temporary directory to `PYTHONPATH` so that Python loads a small reader as it starts. The reader restores `PYTHONPATH` and `sys.path`, runs the project's own `sitecustomize` if it has one, and imports no module that the project could replace, all before the script starts. With `argparse:` it wraps two methods of `ArgumentParser` once the program imports it. The directory is removed when the run ends; one whose recorder is killed stays in the system's temporary directory.
+For these two sources only, Ocura OSS adds a temporary directory to `PYTHONPATH` so that Python loads a small reader as it starts. The reader restores `PYTHONPATH` and `sys.path`, runs the project's own `sitecustomize` if it has one, and imports no module that the project could replace, all before the script starts. With `argparse:` it wraps the parsing methods of `ArgumentParser` once the program imports it. The directory is removed when the run ends; one whose recorder is killed stays in the system's temporary directory.
 
 #### Earlier releases
 

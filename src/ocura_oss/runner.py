@@ -167,7 +167,7 @@ def run_command(
         storage_warnings: tuple[str, ...] = ()
         with (
             store._recording(attempt),
-            observe.reporting(reading) as (environment, observed),
+            observe.reporting(reading) as launch,
             contextlib.ExitStack() as logs,
         ):
             stdout_handle: BinaryIO | None = None
@@ -191,7 +191,7 @@ def run_command(
             started_counter = counter()
             execution = "unknown"
             return_code, launch_category, interrupted = _execute(
-                tokens, store, stdout_handle, stderr_handle, mirror, environment
+                tokens, store, stdout_handle, stderr_handle, mirror, launch
             )
             logs.close()
             duration = max(counter() - started_counter, 0.0)
@@ -230,7 +230,7 @@ def run_command(
                 output_capture=output_capture,
                 masked_arguments=masked,
                 context=run_context,
-                observed=observed(),
+                observed=launch.observed(),
             )
             store._save_run(record)
             branch_point = model.BranchPoint(
@@ -273,12 +273,11 @@ def _execute(
     stdout_handle: BinaryIO | None,
     stderr_handle: BinaryIO | None,
     mirror: bool,
-    environment: dict[str, str] | None = None,
+    launch: observe.Launch | None = None,
 ) -> tuple[int | None, str | None, bool]:
     """Launch the process, drain its output, and normalize how it ended.
 
-    A missing log handle means that stream is not retained, and without an
-    environment the process inherits this one's. Returns
+    A missing log handle means that stream is not retained. Returns
     ``(return_code, launch_category, interrupted)``.
     """
     echo_out = getattr(sys.stdout, "buffer", None) if mirror else None
@@ -292,13 +291,15 @@ def _execute(
         process = tether.launch(
             list(tokens),
             cwd=str(store.root),
-            env=environment,
+            env=launch.environment if launch else None,
             stdout=subprocess.PIPE if mirror else (stdout_handle or subprocess.DEVNULL),
             stderr=subprocess.PIPE if mirror else (stderr_handle or subprocess.DEVNULL),
             shell=False,
         )
     except (OSError, ValueError) as exc:
         return None, categorize_launch_error(exc), False
+    if launch is not None:
+        launch.process = process.pid
 
     interrupted = False
     finished = False

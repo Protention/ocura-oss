@@ -16,7 +16,7 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -33,6 +33,7 @@ _WORDS = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])")
 _SECRET = re.compile(
     r"(token|secrets?|passwords?|passwd|passphrase|credentials?|apikey|auth)$|^(key|pass)$", re.I
 )
+_VERSION = re.compile(r"-(V:.+|[23][0-9.]*(-[0-9]+|-arm64)?)")
 _PYTHON = re.compile(r"(python[0-9.]*(w|t|d|_d|-dbg)?|py|pyw|pypy[0-9.]*)(\.exe)?", re.I)
 
 
@@ -41,14 +42,36 @@ class Reading:
     """What was read before launch, and what the program is to report as it ends.
 
     ``observed`` holds both; ``pending`` holds the source of each value not reported
-    yet. ``variables`` is the environment, or None where it could not be read.
+    yet. ``variables`` is the environment to launch with, or None for the inherited one.
     """
 
     observed: Mapping[str, model.Observed]
     pending: Mapping[str, tuple[str, str]]
-    script: str
-    hidden: Sequence[str]
+    command: Sequence[str]
+    start: int
+    masked: Sequence[int]
     variables: Mapping[str, str] | None
+
+
+class Launch:
+    """One launch of a command, whose ``process`` ID is set once it has started."""
+
+    def __init__(self, reading: Reading | None) -> None:
+        self.reading = reading
+        self.environment = dict(reading.variables) if reading and reading.variables else None
+        self.folder: str | None = None
+        self.process: int | None = None
+
+    def observed(self) -> Mapping[str, model.Observed] | None:
+        """Return every observed value, with those the program reported in place."""
+        if self.reading is None:
+            return None
+        found = _report(self)
+        observed = dict(self.reading.observed)
+        for key in self.reading.pending:
+            kind, value, reason = found.get(key, (None, None, "not reported"))
+            observed[key] = replace(observed[key], value=value, reason=reason, type=kind)
+        return observed
 
 
 def capture(root: Path, command: Sequence[str], masked: Sequence[int]) -> Reading | None:
@@ -75,7 +98,10 @@ def capture(root: Path, command: Sequence[str], masked: Sequence[int]) -> Readin
     files: dict[str, object] = {}
     observed = {}
     pending = {}
-    variables = environment()
+    variables: Mapping[str, str] | None = None
+    if any(re.match("(env|var|argparse)!?:", str(source)) for source in entries.values()):
+        variables = environment()
+    unread = "the environment could not be read"
     options = {
         name
         for source in entries.values()
@@ -100,7 +126,7 @@ def capture(root: Path, command: Sequence[str], masked: Sequence[int]) -> Readin
             )
         type_: str | None = None
         if kind == "env":
-            value, reason = None, "the environment could not be read"
+            value, reason = None, unread
             if variables is not None:
                 value, reason = variables.get(_variable(target, variables)), "not set"
         elif kind == "file":
@@ -108,8 +134,10 @@ def capture(root: Path, command: Sequence[str], masked: Sequence[int]) -> Readin
         elif kind in ("var", "argparse"):
             if kind == "var" and not _VARIABLE.fullmatch(target):
                 raise _invalid(f"[{name}] {key}: write var:NAME or var:MODULE:NAME")
-            value, reason = None, "Python does not run the script directly"
-            if start == _script(command):
+            value, reason = None, _unreported(root, command, start, masked)
+            if not reason and variables is None:
+                reason = unread
+            if not reason:
                 reason = "the run was not finished"
                 pending[key] = (kind, target)
         else:
@@ -124,101 +152,113 @@ def capture(root: Path, command: Sequence[str], masked: Sequence[int]) -> Readin
             reason=reason if value is None else None,
             type=type_,
         )
-    hidden = [command[index] for index in masked]
-    return Reading(observed, pending, command[start], hidden, variables)
+    return Reading(observed, pending, command, start, masked, variables)
+
+
+def _unreported(root: Path, command: Sequence[str], start: int, masked: Sequence[int]) -> str:
+    """Return why the program cannot report its own values, or nothing when it can."""
+    ran, flags = _script(command)
+    if start == 0 or start != ran:
+        return "Python does not run the script directly"
+    # Such a Python would not load the reader, and would pass what loads it to its children.
+    isolated = bool(flags & set("IES"))
+    program = Path(command[0])
+    if sys.platform == "win32" and program.name != command[0]:
+        isolated |= any(program.parent.glob("*._pth"))
+    if _launches(command[0]):
+        # The launcher may take options from a script's first line.
+        with contextlib.suppress(OSError, ValueError), open(root / command[start], "rb") as file:
+            isolated |= re.match(rb"#!.*\s-", file.readline(1024)) is not None
+    if isolated:
+        return "Python was started in a way that ignores the reader, such as -I, -E, or -S"
+    # The program takes masked values from its own arguments, so they are not written.
+    return "masked" if any(index <= start for index in masked) else ""
 
 
 @contextlib.contextmanager
-def reporting(
-    reading: Reading | None,
-) -> Iterator[tuple[dict[str, str] | None, Callable[[], Mapping[str, model.Observed] | None]]]:
-    """Yield the environment to launch with and a call that returns the observed values.
-
-    The environment is None, for the inherited one, unless the program is to report.
-    """
-    if reading is None or not reading.pending:
-        yield None, lambda: reading.observed if reading else None
-        return
+def reporting(reading: Reading | None) -> Iterator[Launch]:
+    """Yield what to launch with, which then returns the observed values."""
+    launch = Launch(reading)
     with contextlib.ExitStack() as stack:
-        launch = report = None
-        try:
-            folder = stack.enter_context(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
-            if reading.variables is not None:
-                report = os.path.join(os.path.realpath(folder), "report")
-                launch = _prepare(reading, reading.variables, report)
-        except OSError:
-            pass  # The run goes ahead, and these values are not observed.
-        yield launch, lambda: _reported(reading, report)
+        if reading is not None and reading.pending:
+            # Without a directory the run goes ahead, and these values are not observed.
+            with contextlib.suppress(OSError):
+                folder = stack.enter_context(
+                    tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+                )
+                _prepare(launch, reading, os.path.realpath(folder))
+        yield launch
 
 
-def _prepare(reading: Reading, variables: Mapping[str, str], report: str) -> dict[str, str]:
-    """Write the program's reader and return the environment that has Python load it."""
-    folder = os.path.dirname(report)
+def _prepare(launch: Launch, reading: Reading, folder: str) -> None:
+    """Write the program's reader and have Python load it."""
+    variables = reading.variables or {}
     key = _variable("PYTHONPATH", variables)
     before = variables.get(key)
-    arguments = ", ".join(map(ascii, (dict(reading.pending), reading.script, report, before)))
+    hidden = [index - len(reading.command) for index in reading.masked]
+    arguments = ", ".join(
+        map(ascii, (dict(reading.pending), reading.command[reading.start], folder, key, hidden))
+    )
     # Python is to load the project's own sitecustomize, or to find that there is none.
     text = (
         Path(_startup.__file__).read_text("utf-8")
-        + f"\n\ntry:\n    _start({arguments})\nexcept Exception:\n    pass\n"
+        + f"\n\ntry:\n    _start({arguments}, {before is None})\nexcept Exception:\n    pass\n"
         + "del sys.modules[__name__]\nimport sitecustomize\n"
     )
     Path(folder, "sitecustomize.py").write_text(text, "utf-8")
-    return {**variables, key: folder + (os.pathsep + before if before else "")}
+    launch.folder = folder
+    launch.environment = {**variables, key: folder + (os.pathsep + before if before else "")}
 
 
-def _reported(reading: Reading, report: str | None) -> dict[str, model.Observed]:
-    """Return every observed value, with those the program reported in place."""
-    found: dict[str, tuple[str | None, str | None, str | None]] = {}
-    missing = "Python did not load the reader"
-    try:
-        if report is not None and (text := Path(report).read_text("ascii")) is not None:
-            missing = "the program did not exit normally"
-            found = ast.literal_eval(text)
-    except (OSError, ValueError, SyntaxError):
-        pass
-    observed = dict(reading.observed)
-    for key in reading.pending:
-        kind, value, reason = found.get(key, (None, None, missing))
-        if value is not None and any(_holds(value, token) for token in reading.hidden):
-            kind, value, reason = None, None, "masked"
-        observed[key] = replace(observed[key], value=value, reason=reason, type=kind)
-    return observed
+def _report(launch: Launch) -> dict[str, tuple[str | None, str | None, str | None]]:
+    """Return what the launched process reported, as each value's type, text, and reason.
+
+    Any Python started with the same environment leaves a report, named by its own ID
+    and its parent's. On Windows the process launched may be the one that starts Python.
+    """
+    assert launch.reading is not None
+    reason = "Python did not load the reader"
+    with contextlib.suppress(OSError, ValueError, SyntaxError):
+        for name in os.listdir(launch.folder) if launch.folder and launch.process else ():
+            process, _, parent = name.partition("-")
+            starter, _, redirected = parent.partition("-")
+            if starter:
+                reason = "another process ran Python"
+            if process == str(launch.process) or (
+                starter == str(launch.process)
+                and (redirected or _launches(launch.reading.command[0]))
+            ):
+                reason = "the program did not exit normally"
+                return ast.literal_eval(Path(launch.folder or "", name).read_text("ascii"))
+    return dict.fromkeys(launch.reading.pending, (None, None, reason))
 
 
-def _holds(text: str, token: str) -> bool:
-    """Whether *text* could show part of a masked argument."""
-    for secret in filter(None, (token, token.partition("=")[2])):
-        if secret in text or repr(secret)[1:-1] in text or text in secret:
-            return True
-        with contextlib.suppress(ValueError):
-            # The program may have converted it, so 0012 is also 12.0.
-            number = float(secret)
-            if any(float(item) == number for item in model._NUMBER.findall(text)):
-                return True
-    return False
+def _launches(program: str) -> bool:
+    """Whether *program* is the Windows launcher, which only starts Python."""
+    return re.fullmatch(r"(.*[\\/])?pyw?(\.exe)?", program, re.I) is not None
 
 
 def _section(sections: Mapping[str, object], command: Sequence[str]) -> tuple[str, int] | None:
     """Find the section for what *command* runs, and the token that names it.
 
-    One word names the program, or the script or module Python runs. Several words
-    name a launcher and, in order, tokens after it. A script that is only another
-    program's input is neither.
+    A name is the program, or the script or module Python runs. One of several words
+    may instead be a launcher and, in order, tokens after it. A script that is only
+    another program's input is neither.
     """
-    ran = _script(command)
+    ran, _flags = _script(command)
     found = []
     for name in sections:
         first, *rest = name.split() or [""]
-        index = 0 if rest else ran
-        if index is None or not _names(first, command[index]):
-            continue
-        for word in rest:
-            index += 1
-            while index < len(command) and not _names(word, command[index]):
+        if ran is not None and _names(name, command[ran]):
+            found.append((name, ran))
+        elif rest and _names(first, command[0]):
+            index = 0
+            for word in rest:
                 index += 1
-        if index < len(command):
-            found.append((name, index))
+                while index < len(command) and not _names(word, command[index]):
+                    index += 1
+            if index < len(command):
+                found.append((name, index))
     return max(found, key=lambda item: len(item[0]), default=None)
 
 
@@ -227,30 +267,39 @@ def _names(name: str, token: str) -> bool:
     return f"/{path}".endswith(f"/{name}")
 
 
-def _script(command: Sequence[str]) -> int | None:
-    """Return the position of the program, or of the script or module Python runs."""
+def _script(command: Sequence[str]) -> tuple[int | None, set[str]]:
+    """Return the position of the program, or of the script or module Python runs.
+
+    Python's own one-letter options come with it. There is no position when Python
+    would not run a script, as with --version or an option it does not have.
+    """
+    flags: set[str] = set()
     if not _PYTHON.fullmatch(command[0].replace("\\", "/").rpartition("/")[2]):
-        return 0
+        return 0, flags
     index = 1
+    if _launches(command[0]) and index < len(command) and _VERSION.fullmatch(command[index]):
+        index += 1
     while index < len(command):
         token = command[index]
-        if not token.startswith("-"):
-            return index
-        if token in ("-", "--"):
-            return None
+        if token == "--":
+            index += 1
+        if token == "--" or not token.startswith("-"):
+            return (index if index < len(command) else None), flags
         takes_next = token == "--check-hash-based-pycs"
+        if token == "-" or (token.startswith("--") and not takes_next):
+            return None, flags
         # One-letter options may be joined, and the rest of a token is -W's or -X's value.
-        for place, letter in enumerate("" if token.startswith("--") else token):
-            last = place + 1 == len(token)
-            if letter == "m" and last and index + 1 < len(command):
-                return index + 1
-            if letter in "cm":
-                return None
+        for place, letter in enumerate("" if takes_next else token[1:], 2):
+            if letter == "m" and place == len(token) and index + 1 < len(command):
+                return index + 1, flags
             if letter in "WX":
-                takes_next = last
+                takes_next = place == len(token)
                 break
+            if letter not in "bBdEiIOPqRsStuvx":
+                return None, flags
+            flags.add(letter)
         index += 1 + takes_next
-    return None
+    return None, flags
 
 
 def _from_command(
@@ -280,6 +329,7 @@ def _from_command(
     for index in range(start + 1, end):
         name, equals, _value = command[index].partition("=")
         if index == skip:
+            uncertain |= name.startswith("@")
             continue
         if name in names:
             at, joined = index, bool(equals)
@@ -326,8 +376,12 @@ def _may_set(token: str, option: str) -> bool:
 
 
 def environment() -> dict[str, str] | None:
-    """Return the variables a command inherits, which os.environ need not match."""
-    found: dict[str, str] = {}
+    """Return the variables a command inherits, which os.environ need not match.
+
+    The command is launched with exactly these, so there are none when a mapping cannot
+    hold them all: a repeated name, or an entry without one.
+    """
+    entries: list[str] = []
     try:
         import ctypes
 
@@ -338,26 +392,30 @@ def environment() -> dict[str, str] | None:
             block = kernel32.GetEnvironmentStringsW()
             place = block
             while entry := ctypes.wstring_at(place):
-                # Windows keeps each drive's directory under a name that starts with =.
-                name, _, value = entry[1:].partition("=")
-                found[entry[0] + name] = value
-                place += 2 * (len(entry) + 1)
+                entries.append(entry)
+                # A character outside the basic plane takes two UTF-16 units.
+                place += len(entry.encode("utf-16-le", "surrogatepass")) + 2
             kernel32.FreeEnvironmentStringsW(block)
-            return found
-        library = ctypes.CDLL(None)
-        pointers = ctypes.POINTER(ctypes.c_char_p)
-        if sys.platform == "darwin":
-            library._NSGetEnviron.restype = ctypes.POINTER(pointers)
-            entries = library._NSGetEnviron().contents
         else:
-            entries = pointers.in_dll(library, "environ")
-        index = 0
-        while entries and (item := entries[index]) is not None:
-            name, _, value = os.fsdecode(item).partition("=")
-            found.setdefault(name, value)
-            index += 1
+            library = ctypes.CDLL(None)
+            pointers = ctypes.POINTER(ctypes.c_char_p)
+            if sys.platform == "darwin":
+                library._NSGetEnviron.restype = ctypes.POINTER(pointers)
+                listed = library._NSGetEnviron().contents
+            else:
+                listed = pointers.in_dll(library, "environ")
+            while listed and (item := listed[len(entries)]) is not None:
+                entries.append(os.fsdecode(item))
     except (ImportError, OSError, AttributeError, ValueError):
         return None
+    found: dict[str, str] = {}
+    for entry in entries:
+        # Windows keeps each drive's directory under a name that starts with =.
+        name, equals, value = entry[1:].partition("=")
+        name = entry[:1] + name
+        if not equals or name in found or (entry[0] == "=" and sys.platform != "win32"):
+            return None
+        found[name] = value
     return found
 
 

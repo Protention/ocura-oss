@@ -1194,9 +1194,10 @@ class ObservedDelta:
 
     ``changed`` and ``unchanged`` hold keys observed in both runs. A value is unchanged
     when its text and type are, and ``changed`` names the types where those differ.
-    ``unknown`` holds keys that at least one run did not observe. ``remapped`` names keys
-    read from a different source in each run. ``contradicted`` holds the child run's
-    labels that differ from what it observed.
+    ``unknown`` holds keys that at least one run did not observe, and those whose text is
+    the same while only one run has its type. ``remapped`` names keys read from a
+    different source in each run. ``contradicted`` holds the child run's labels that
+    differ from what it observed.
     """
 
     changed: Mapping[str, Mapping[str, str]]
@@ -1246,7 +1247,12 @@ def observed_delta(source: RunRecord, child: RunRecord) -> ObservedDelta | None:
             (side[key].value, side[key].type) if key in side else (None, None)
             for side in (before, after)
         )
-        if old is None or new is None:
+        # Text without a type may or may not be the value that a type gives. Only a
+        # development version recorded a file's value without one.
+        untyped = (was is None) != (now is None) or (
+            was is None and all(side[key].source.startswith("file:") for side in (before, after))
+        )
+        if old is None or new is None or (untyped and _same_value(old, new)):
             unknown[key] = {"source": old, "child": new}
         elif was is not None and now is not None and was != now:
             changed[key] = {"source": old, "child": new, "source_type": was, "child_type": now}
