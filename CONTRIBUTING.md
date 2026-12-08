@@ -8,6 +8,7 @@ Thank you for contributing to Ocura OSS. Its scope is narrow, and focused change
 - Open an issue before proposing a new command, record field, or compatibility surface.
 - Keep changes within the local `run -> evidence -> branch point -> branch -> rerun -> compare` concept.
 - Do not include credentials, private records, generated `.ocura-oss/` state, or sensitive command output.
+- Keep detailed planning notes and AI-assisted reviews out of the repository. Add a short summary to [the planning page](docs/planning/README.md) instead.
 
 Bug reports are most useful when they include the operating system, Python version, command used, expected result, and observed result. Remove secrets from commands and logs before sharing them.
 
