@@ -146,13 +146,15 @@ class RunPage:
     ``unfinished_attempts`` counts runs not finished when the page was read.
     They can finish behind its cursor, so a walk is complete only if every page
     reported none. ``newer_runs`` counts runs left out of the page because they
-    need a newer version of the package to read.
+    need a newer version of the package to read. ``unobserved`` counts runs, on any
+    page, left out only because a filtered value was not observed.
     """
 
     runs: tuple[ListedRun, ...]
     next_after: str | None
     unfinished_attempts: int
     newer_runs: int = 0
+    unobserved: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -160,6 +162,7 @@ class RunPage:
             "next_after": self.next_after,
             "unfinished_attempts": self.unfinished_attempts,
             "newer_runs": self.newer_runs,
+            "unobserved": self.unobserved,
             "verification": {"scope": "records", "logs_checked": 0},
         }
 
@@ -197,6 +200,35 @@ def resolve_root(root: os.PathLike[str] | str | None = None) -> Path:
     """Resolve the project root without changing the process working directory."""
     base = Path(root).expanduser() if root else Path.cwd()
     return base.resolve()
+
+
+class _StaleIndex(Exception):
+    """The index chose a run whose record says otherwise."""
+
+
+def _observed_filter(item: str | model.ObservedFilter) -> model.ObservedFilter:
+    if isinstance(item, model.ObservedFilter):
+        return item
+    if not isinstance(item, str):
+        raise StoreError(
+            "an observed filter must be text or an ObservedFilter", code="invalid_input"
+        )
+    try:
+        return model.ObservedFilter.parse(item)
+    except model.ValidationError as exc:
+        raise StoreError(str(exc), code="invalid_input") from exc
+
+
+def _observed(record: model.RunRecord) -> dict[str, str | None]:
+    return {key: item.value for key, item in (record.observed or {}).items()}
+
+
+def _passes(item: model.ObservedFilter, values: dict[str, str | None]) -> bool | None:
+    """Whether *values* pass, or None when the filtered value was not observed."""
+    if item.key not in values:
+        return False
+    value = values[item.key]
+    return None if value is None else item.matches(value)
 
 
 class Store:
@@ -685,6 +717,7 @@ class Store:
             output_capture=attempt.output_capture,
             masked_arguments=attempt.masked_arguments,
             context=attempt.context,
+            observed=attempt.observed,
         )
 
     def list_pathways(self) -> list[model.Pathway]:
@@ -707,6 +740,7 @@ class Store:
         after: str | None = None,
         limit: int | None = 100,
         tag: str | None = None,
+        observed: Iterable[str | model.ObservedFilter] = (),
     ) -> RunPage:
         """Page finalized runs by terminal branch point timestamp and ID.
 
@@ -717,8 +751,27 @@ class Store:
         point. A run unfinished when a page is read
         can finish behind its cursor; that page counts it in
         ``unfinished_attempts``. ``limit=None`` returns every match. *tag* keeps
-        the runs whose note carries that tag.
+        the runs whose note carries that tag, and *observed* those whose observed
+        values pass every filter, such as ``"lr=1e-5..3e-4"``.
         """
+        filters = tuple(map(_observed_filter, observed))
+        page = (pathway_id, outcome, after, limit, tag, filters)
+        try:
+            return self._list_runs(*page, scan=False)
+        except _StaleIndex:
+            return self._list_runs(*page, scan=True)
+
+    def _list_runs(
+        self,
+        pathway_id: str | None,
+        outcome: model.Outcome | None,
+        after: str | None,
+        limit: int | None,
+        tag: str | None,
+        filters: tuple[model.ObservedFilter, ...],
+        *,
+        scan: bool,
+    ) -> RunPage:
         if limit is not None and (
             isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000
         ):
@@ -741,6 +794,9 @@ class Store:
         if tag is not None:
             notes = self._iter_typed(self.notes_dir, "note", model.note_from_payload)
             tagged = frozenset(note.run_id for note in notes if tag in note.tags)
+        unobserved = 0
+        if filters:
+            tagged, unobserved = self._observed_runs(filters, pathway_id, outcome, tagged, scan)
 
         def wanted(point: model.BranchPoint) -> bool:
             return (
@@ -784,6 +840,11 @@ class Store:
             except NewerRecord:
                 newer += 1  # verify names each record and what it needs.
                 continue
+            if not scan and {_passes(item, _observed(record)) for item in filters} - {True}:
+                found = self._index()
+                if found is not None:
+                    found.discard()  # It disagrees with the record, so scan instead.
+                raise _StaleIndex
             note = self._shown_note(record.id)
             summary = model.run_summary_from_run(record)
             runs.append(ListedRun(point.id, summary, () if note is None else note.tags))
@@ -792,7 +853,42 @@ class Store:
             next_after=shown[-1].id if more else None,
             unfinished_attempts=unfinished,
             newer_runs=newer,
+            unobserved=unobserved,
         )
+
+    def _observed_runs(
+        self,
+        filters: tuple[model.ObservedFilter, ...],
+        pathway_id: str | None,
+        outcome: model.Outcome | None,
+        among: frozenset[str] | None,
+        scan: bool,
+    ) -> tuple[frozenset[str], int]:
+        """Return the runs whose values pass, and how many more were not observed."""
+        rows = None
+        found = None if scan else self._index()
+        if found is not None:
+            with contextlib.suppress(index.Unavailable):
+                rows = [(*row[:3], json.loads(row[3])) for row in found.runs()]
+        if rows is None:
+            records = self._iter_typed(self.runs_dir, "run", model.run_from_payload)
+            rows = [
+                (item.id, item.pathway_id, item.outcome.value, _observed(item)) for item in records
+            ]
+        passed, unobserved = set(), 0
+        for run_id, pathway, result, values in rows:
+            if (
+                pathway_id not in (None, pathway)
+                or (outcome is not None and outcome.value != result)
+                or (among is not None and run_id not in among)
+            ):
+                continue
+            states = {_passes(item, values) for item in filters}
+            if states == {True}:
+                passed.add(run_id)
+            elif False not in states:
+                unobserved += 1  # It would pass, were its values observed.
+        return frozenset(passed), unobserved
 
     def inspect_run(self, run_id: str) -> RunInspection:
         """Load one run with its lineage, terminal branch point, and child pathways.
@@ -877,7 +973,9 @@ class Store:
         if self.archive or self.setting("index") == "off":
             return None
         return index.Index(
-            self.state_dir / index.FILE_NAME, self.branch_points_dir, self._point_facts
+            self.state_dir / index.FILE_NAME,
+            (self.branch_points_dir, self._point_facts),
+            (self.runs_dir, self._run_facts),
         )
 
     def _point_facts(self, path: Path) -> index.Facts | None:
@@ -886,6 +984,13 @@ class Store:
         except NewerRecord:
             return None
         return point.created_at, point.pathway_id, point.outcome.value, point.run_id
+
+    def _run_facts(self, path: Path) -> index.Facts | None:
+        try:
+            record = self._load_listed(path, "run", model.run_from_payload)
+        except NewerRecord:
+            return None
+        return record.pathway_id, record.outcome.value, json.dumps(_observed(record))
 
     def _indexed_page(
         self,

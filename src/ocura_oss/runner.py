@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from ocura_oss import logstorage, model, supervise
+from ocura_oss import logstorage, model, observe, supervise
 from ocura_oss.context import capture as capture_context
 from ocura_oss.errors import ExecutionState, classify_os_error, with_execution
 from ocura_oss.store import (
@@ -74,8 +74,9 @@ def run_command(
     """Run one command directly and persist its terminal evidence.
 
     The command runs with shell=False, cwd set to the project root, and the
-    caller's inherited environment. No environment keys or values are ever
-    serialized into records.
+    caller's inherited environment. No environment keys or values are
+    serialized into records, except variables the project maps in
+    ``ocura-oss.toml``, as :mod:`ocura_oss.observe` describes.
 
     When ``mirror`` is true the command's stdout/stderr are echoed to the
     terminal. When ``capture`` is false no output is retained and the run
@@ -134,6 +135,7 @@ def run_command(
         except model.ValidationError as exc:
             raise StoreError(str(exc), code="invalid_input") from exc
         run_context = capture_context(store.root, environment=context, files=context_files)
+        reading = observe.capture(store.root, tokens, masked)
         if create_pathway is not None:
             pathway = create_pathway()
             ids["pathway_id"] = pathway.id
@@ -159,10 +161,15 @@ def run_command(
             output_capture=output_capture,
             masked_arguments=masked,
             context=run_context,
+            observed=reading.observed if reading else None,
         )
         ids = {"run_id": run_id, "branch_point_id": branch_point_id, "pathway_id": pathway.id}
         storage_warnings: tuple[str, ...] = ()
-        with store._recording(attempt), contextlib.ExitStack() as logs:
+        with (
+            store._recording(attempt),
+            observe.reporting(reading) as launch,
+            contextlib.ExitStack() as logs,
+        ):
             stdout_handle: BinaryIO | None = None
             stderr_handle: BinaryIO | None = None
             if capture:
@@ -184,7 +191,7 @@ def run_command(
             started_counter = counter()
             execution = "unknown"
             return_code, launch_category, interrupted = _execute(
-                tokens, store, stdout_handle, stderr_handle, mirror
+                tokens, store, stdout_handle, stderr_handle, mirror, launch
             )
             logs.close()
             duration = max(counter() - started_counter, 0.0)
@@ -223,6 +230,7 @@ def run_command(
                 output_capture=output_capture,
                 masked_arguments=masked,
                 context=run_context,
+                observed=launch.observed(),
             )
             store._save_run(record)
             branch_point = model.BranchPoint(
@@ -265,6 +273,7 @@ def _execute(
     stdout_handle: BinaryIO | None,
     stderr_handle: BinaryIO | None,
     mirror: bool,
+    launch: observe.Launch | None = None,
 ) -> tuple[int | None, str | None, bool]:
     """Launch the process, drain its output, and normalize how it ended.
 
@@ -282,12 +291,15 @@ def _execute(
         process = tether.launch(
             list(tokens),
             cwd=str(store.root),
+            env=launch.environment if launch else None,
             stdout=subprocess.PIPE if mirror else (stdout_handle or subprocess.DEVNULL),
             stderr=subprocess.PIPE if mirror else (stderr_handle or subprocess.DEVNULL),
             shell=False,
         )
     except (OSError, ValueError) as exc:
         return None, categorize_launch_error(exc), False
+    if launch is not None:
+        launch.process = process.pid
 
     interrupted = False
     finished = False

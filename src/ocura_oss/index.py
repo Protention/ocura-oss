@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""A disposable SQLite index of branch point records.
+"""A disposable SQLite index of branch point and run records.
 
-The JSON records are the ledger. The index only says where each branch point falls in
-finish order, so a listing opens the records it returns instead of every record. Each
-row is keyed to its record file's size and modification time, and a file that is new
-or changed is read again. When the index cannot be used, callers scan the records.
+The JSON records are the ledger. The index says where each branch point falls in
+finish order, and what each run observed, so a listing opens the records it returns
+instead of every record. Each row is keyed to its record file's size and modification
+time, and a file that is new or changed is read again. When the index cannot be used,
+callers scan the records.
 """
 
 from __future__ import annotations
@@ -20,15 +21,18 @@ if TYPE_CHECKING:
     import sqlite3
 
 FILE_NAME = "index.sqlite"
-LAYOUT = 1
+LAYOUT = 2
 _BUSY_SECONDS = 2.0
-_TABLE = """CREATE TABLE points (
-    name TEXT PRIMARY KEY, size INTEGER, mtime INTEGER,
-    created_at TEXT, pathway_id TEXT, outcome TEXT, run_id TEXT
-) WITHOUT ROWID"""
+# Each table's facts follow a record's name, size, and modification time.
+_TABLES = {
+    "points": "created_at TEXT, pathway_id TEXT, outcome TEXT, run_id TEXT",
+    "runs": "pathway_id TEXT, outcome TEXT, observed TEXT",
+}
 
-# created_at, pathway_id, outcome, run_id.
-Facts = tuple[str, str, str, str]
+# created_at, pathway_id, outcome, run_id for a branch point, and pathway_id, outcome,
+# and its observed values as JSON for a run.
+Facts = tuple[str, ...]
+Reader = Callable[[Path], Facts | None]
 
 
 class Unavailable(Exception):
@@ -36,16 +40,15 @@ class Unavailable(Exception):
 
 
 class Index:
-    """The index of one branch point directory.
+    """The index of the branch point and run directories.
 
-    *read* returns a record file's facts, or None for a record this version cannot
-    read; such a record is tried again on every use.
+    Each reader returns a record file's facts, or None for a record this version
+    cannot read; such a record is tried again on every use.
     """
 
-    def __init__(self, path: Path, directory: Path, read: Callable[[Path], Facts | None]) -> None:
+    def __init__(self, path: Path, points: tuple[Path, Reader], runs: tuple[Path, Reader]) -> None:
         self.path = path
-        self._directory = directory
-        self._read = read
+        self._sources = {"points": points, "runs": runs}
 
     def page(
         self,
@@ -71,7 +74,7 @@ class Index:
             values += [after[0], after[0], after[1]]
         chosen, order = " AND ".join(where), "ORDER BY created_at, name LIMIT ?"
         query = f"SELECT name, run_id FROM points WHERE {chosen} {order}"
-        with self._synced() as connection:
+        with self._synced("points") as connection:
             # A list of runs is matched here, so SQL cannot cut the page short.
             bound = -1 if limit is None or run_ids is not None else limit
             found = connection.execute(query, [*values, bound])
@@ -83,11 +86,17 @@ class Index:
 
     def of_run(self, run_id: str) -> str | None:
         """Return the ID of the branch point that ends *run_id*, if it has one."""
-        with self._synced() as connection:
+        with self._synced("points") as connection:
             row = connection.execute(
                 "SELECT name FROM points WHERE run_id = ?", [run_id]
             ).fetchone()
         return None if row is None else row[0]
+
+    def runs(self) -> list[Facts]:
+        """Return each readable run's ID, pathway, outcome, and observed values as JSON."""
+        with self._synced("runs") as connection:
+            query = "SELECT name, pathway_id, outcome, observed FROM runs"
+            return connection.execute(query + " WHERE outcome IS NOT NULL").fetchall()
 
     def discard(self) -> None:
         """Remove the index file; the next use builds a new one."""
@@ -95,10 +104,10 @@ class Index:
             self.path.unlink()
 
     @contextlib.contextmanager
-    def _synced(self) -> Iterator[sqlite3.Connection]:
-        """Open the index with a row for every record file as it is now."""
+    def _synced(self, table: str) -> Iterator[sqlite3.Connection]:
+        """Open the index with a row in *table* for every record file as it is now."""
         try:
-            with os.scandir(self._directory) as entries:
+            with os.scandir(self._sources[table][0]) as entries:
                 listed = {
                     entry.name[:-5]: (entry.stat().st_size, entry.stat().st_mtime_ns)
                     for entry in entries
@@ -116,7 +125,7 @@ class Index:
             connection = sqlite3.connect(self.path, timeout=_BUSY_SECONDS, isolation_level=None)
             with contextlib.closing(connection):
                 connection.execute("BEGIN IMMEDIATE")
-                self._bring_up_to_date(connection, listed)
+                self._bring_up_to_date(connection, table, listed)
                 connection.execute("COMMIT")
                 yield connection
         except sqlite3.OperationalError as exc:  # Busy, read-only, or it cannot be opened.
@@ -126,27 +135,36 @@ class Index:
             raise Unavailable from exc
 
     def _bring_up_to_date(
-        self, connection: sqlite3.Connection, listed: dict[str, tuple[int, int]]
+        self, connection: sqlite3.Connection, table: str, listed: dict[str, tuple[int, int]]
     ) -> None:
         (layout,) = connection.execute("PRAGMA user_version").fetchone()
         if layout > LAYOUT:
             raise Unavailable  # A later version's index: left for that version.
         if layout < LAYOUT:
-            connection.execute("DROP TABLE IF EXISTS points")
-            connection.execute(_TABLE)
+            for name, columns in _TABLES.items():
+                connection.execute(f"DROP TABLE IF EXISTS {name}")
+                connection.execute(
+                    f"CREATE TABLE {name} (name TEXT PRIMARY KEY, size INTEGER,"
+                    f" mtime INTEGER, {columns}) WITHOUT ROWID"
+                )
             connection.execute("CREATE INDEX finish ON points (created_at, name)")
             connection.execute(f"PRAGMA user_version = {LAYOUT}")
+        # A record that could not be read has no facts, and is read again next time.
+        first = _TABLES[table].split()[0]
         known = {
             name: (size, mtime) if placed else None
             for name, size, mtime, placed in connection.execute(
-                "SELECT name, size, mtime, created_at IS NOT NULL FROM points"
+                f"SELECT name, size, mtime, {first} IS NOT NULL FROM {table}"
             )
         }
+        directory, read = self._sources[table]
+        width = _TABLES[table].count(",") + 1
         gone = [(name,) for name in known.keys() - listed.keys()]
         rows = [
-            (name, *status, *(self._read(self._directory / f"{name}.json") or (None,) * 4))
+            (name, *status, *(read(directory / f"{name}.json") or (None,) * width))
             for name, status in listed.items()
             if known.get(name) != status
         ]
-        connection.executemany("DELETE FROM points WHERE name = ?", gone)
-        connection.executemany("INSERT OR REPLACE INTO points VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+        marks = ", ".join("?" * (width + 3))
+        connection.executemany(f"DELETE FROM {table} WHERE name = ?", gone)
+        connection.executemany(f"INSERT OR REPLACE INTO {table} VALUES ({marks})", rows)

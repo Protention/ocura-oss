@@ -36,3 +36,12 @@ only the public docs, it reconstructed every relationship and added exactly one
 variation without changing existing evidence. Copying a pathway ID from `branch`
 into `run` was its one avoidable step, which led to `run --from`. This was an
 engineering exercise, not a study with people.
+
+## Review of project script reads (December 2026)
+
+An AI-assisted review of the observed values work in
+[PR 35](https://github.com/Protention/ocura-oss/pull/35) reproduced three release
+blockers: a Windows environment read cut short, a worker's value recorded as its
+parent's, and masked values reaching disk before filtering. It also found seven
+narrower misreadings of arguments, files, and parsers. All of them were fixed on that
+branch before the pull request opened.

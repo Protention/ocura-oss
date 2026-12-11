@@ -129,7 +129,7 @@ See the [fresh caller workflow](automation.md#revisiting-an-experiment).
 
 ### Summary data
 
-Default summaries and listing output omit command arguments, environment values, and log contents. `run` streams child output unless `--quiet` or `--json` is present, so streamed output is separate from the final summary.
+Default summaries and listing output omit command arguments, environment values, and log contents, apart from [observed values](state-and-verification.md#observed-values) the project maps. `run` streams child output unless `--quiet` or `--json` is present, so streamed output is separate from the final summary.
 
 `logs ID` explicitly reads log contents as verified original bytes. Its `--info`
 and `--json` modes emit metadata only.
@@ -251,7 +251,7 @@ a variation before executing it.
 
 #### Execution
 
-The command runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. Environment keys and values are not serialized.
+The command runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. Environment keys and values are not serialized, except variables mapped as [observed values](state-and-verification.md#observed-values). With a mapping, the result includes `observed`.
 
 Stdout and stderr are captured as separate files under `.ocura-oss/logs/`. Unless `--quiet` or `--json` is present, the same bytes are also streamed to the terminal as the command writes them. A command that buffers its own output when it is not writing to a terminal appears late: Python does this for `print()`, so run it as `python -u` or set `PYTHONUNBUFFERED=1`.
 
@@ -462,7 +462,7 @@ temporary disk headroom. See [log compression](autocompression.md).
 ## `runs` and `show`
 
 ```text
-ocura-oss runs [--pathway ID] [--outcome OUTCOME] [--tag TAG] [--after ID]
+ocura-oss runs [--pathway ID] [--outcome OUTCOME] [--tag TAG] [--observed KEY=VALUE]... [--after ID]
                [--limit N | --all] [--json] [--root PATH]
 ocura-oss show ID [--command] [--json] [--root PATH]
 ```
@@ -475,10 +475,26 @@ accepts the recorded outcomes listed under `run`. `--tag` selects the runs carry
 one [tag](#note-and-tag). `--after` resumes strictly after
 a branch point, normally the previous page's `next_after`.
 
+`--observed` keeps the runs whose [observed values](state-and-verification.md#observed-values)
+match. Repeat it to require several:
+
+| Filter | Keeps |
+| --- | --- |
+| `lr=1e-5..3e-4` | A number in the range, ends included. `lr=..3e-4` and `lr=1e-5..` leave one end open |
+| `lr=3e-4~5%` | A number within 5% of 3e-4 |
+| `dropout=0.1` | The same number to six significant digits, so a `float32` that reports `0.10000000149011612` matches |
+| `batch=32,64` | Any of these. Whole numbers match exactly, so `batch=32` does not match 33, but does match `32.0` |
+| `fast=true` | Text that is not a number, exactly as recorded |
+
+A value is compared as a number whenever its text is one, whatever its type, and
+`0012` is not a number. A run in which a filtered value was not observed is never
+kept; `unobserved` counts such runs on every page, leaving out any that another filter
+rejects, and the text view prints `runs not observed: N`.
+
 JSON contains `runs` (the run summaries used by `compare`, plus `branch_point_id` and
 the run's `tags`),
 `next_after` (the last returned branch point ID when more matches exist, otherwise
-null), `unfinished_attempts`, `newer_runs`, and
+null), `unfinished_attempts`, `newer_runs`, `unobserved`, and
 `verification: {"scope": "records", "logs_checked": 0}`. `newer_runs` counts runs
 left out of the page because they [need a later version](state-and-verification.md#records-from-a-later-version)
 to read; the text view prints `runs not listed: N` when it is not zero.
@@ -680,7 +696,7 @@ ocura-oss branch --from branch-point-<id> --reason "increase batch" --param batc
 Compare one verified source run with the newest recorded run on each child pathway created from its branch point.
 
 ```text
-ocura-oss compare [--from BRANCH_POINT_ID] [--root PATH] [--json]
+ocura-oss compare [--from BRANCH_POINT_ID] [--root PATH] [--command] [--json]
 ```
 
 #### Options
@@ -689,6 +705,7 @@ ocura-oss compare [--from BRANCH_POINT_ID] [--root PATH] [--json]
 | --- | --- | --- | --- |
 | `--from BRANCH_POINT_ID` | branch point ID or unique prefix | newest branched source, or newest terminal source when no branches exist | Explicit source for targeted verification |
 | `--root PATH` | path | current directory | Project root containing initialized state |
+| `--command` | flag | false | Also show the command arguments that differ |
 | `--json` | flag | false | Emit a structured comparison document |
 
 #### Source selection
@@ -709,6 +726,15 @@ For a child with multiple run records, comparison uses the newest run record by 
 
 Parameter deltas contain inherited, added, and changed values. Removed parameters are outside the comparison schema.
 
+#### Command and context
+
+Labels are declarations, so comparison also reports what the runs recorded:
+
+- `command` says whether the two recorded commands differ. Arguments are shown only with `--command`, as a list of changed, added, and removed tokens. Masked tokens stay masked and cannot be compared, which the output states.
+- `not in the command` lists each label the child run added or changed whose value is not a whole word or number in its command: `4` is not in `--scale=-4` or `1e-4`. It is a hint, not a check that a label was applied: a program may read the value from a file or the environment, and a value that is present may belong to another option. Nothing is listed when the child run masked an argument.
+- `observed` lists how the [observed values](state-and-verification.md#observed-values) differ. A value that either run did not observe is `unknown`, never unchanged, and so is the same text where only one run has its type. Values are the same when their text and type are, so the string `"false"` and the boolean `false` in a file differ, and the types are shown. `label differs` lists each of the child run's labels that contradicts what was observed. A label is text, so `3e-4` agrees with the number `0.0003`, but only with a string of the same text. Such a label is not searched for in the command.
+- `context` lists the differences in [launch context](state-and-verification.md#optional-launch-context), or says which run recorded none. Two work trees with uncommitted changes are never reported as the same.
+
 Comparison reads stored records and logs. It does not rerun commands.
 
 #### JSON output
@@ -723,7 +749,13 @@ The top-level document contains:
 | `source_run` | object | Reduced source run record summary |
 | `children` | array | One comparison for each child pathway |
 
-Each child contains its pathway ID, reason, source branch point, pathway parameter delta, source run, optional child run, optional run parameter delta, and `missing_evidence` flag.
+Each child contains its pathway ID, reason, source branch point, pathway parameter delta, source run, optional child run, optional run parameter delta, `command`, `context`, `observed`, and `missing_evidence` flag. `command`, `context`, and `observed` are null when the child has no run, and `observed` also when neither run had a mapping.
+
+`command` contains `changed`, `masked` (at least one argument was recorded masked), and `absent_parameters`, the labels listed as `not in the command`. With `--command` it adds `changes`, a list of objects with `source` and `child` token arrays; an option before a changed value is included with it.
+
+`context` contains `source_recorded`, `child_recorded`, `both_dirty`, and `changed`. `changed` maps keys such as `git.revision`, `git.dirty`, `platform.system`, and `file:requirements.lock` to `source` and `child` values, null where that run did not record the fact.
+
+`observed` contains `changed`, `unchanged`, and `unknown` values by parameter name (`changed` adds `source_type` and `child_type` where they differ), `remapped` (names read from a different source in each run), and `contradicted`, which maps a name to the child run's `label` and its `observed` value.
 
 A run summary contains `id`, `pathway_id`, `outcome`, `started_at`, `duration_seconds`, and `return_code`. `duration_seconds` is null for an `abandoned` run, and the text view prints `abandoned (duration unknown)`.
 
@@ -954,10 +986,10 @@ Each tool runs the command of the same name and returns what it prints with `--j
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `runs` | `pathway`, `outcome`, `tag`, `after`, `limit` | The [`runs`](#runs-and-show) page |
+| `runs` | `pathway`, `outcome`, `tag`, `observed` (a list), `after`, `limit` | The [`runs`](#runs-and-show) page |
 | `show` | `run`, `command` | One run, as [`show`](#runs-and-show) |
 | `logs` | `run`, `stream`, `tail`, `search` | Text from one verified log |
-| `compare` | `from` | The [`compare`](#compare) result |
+| `compare` | `from`, `command` | The [`compare`](#compare) result |
 | `verify` | none | The [`verify`](#verify) report |
 | `attempts` | none | Unfinished runs, as [`attempts`](#attempts) |
 | `note` | `run`, `text` | The run's note after replacing its text, as [`note`](#note-and-tag) |

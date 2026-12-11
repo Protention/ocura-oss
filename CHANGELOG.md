@@ -2,6 +2,33 @@
 
 This file records user-visible changes to Ocura OSS.
 
+## Unreleased
+
+- Have `compare` report whether the recorded commands differ and how the recorded
+  launch context differs. It lists a changed parameter label whose value is not in the
+  command, such as `batch=4` on a run that used `--batch 8`. Arguments stay out of the
+  output unless `--command` is given, and the MCP `compare` tool takes `command` too.
+  Stored records are unchanged, so this works on runs already recorded.
+- Add observed values. An `ocura-oss.toml` in the project root maps a script's values to
+  its arguments (`arg:`, `flag:`), a TOML or JSON file (`file:`), or the environment
+  (`env:`). Each run of that script records what was there at launch, apart from its
+  labels; `run` and `show` print it, and `compare` reports changes and any label that
+  contradicts one. Nothing is read without the file. The record gains an optional
+  `observed` field that 0.8 and 0.9 ignore; recover an unfinished attempt with this
+  release, because they drop it.
+- Observe the values a Python program held: a module variable (`var:`), or what
+  `argparse` returned (`argparse:`). The program reports them as it exits, and only
+  the process that was launched is believed. Its scripts need no changes, and its
+  environment and import path are restored before they start.
+- Find runs by observed value with `runs --observed`, the MCP `runs` tool, and
+  `Store.list_runs(observed=...)`: a range (`lr=1e-5..3e-4`), a share (`lr=3e-4~5%`),
+  or values (`batch=32,64`). A float matches to six significant digits, so a `float32`
+  still matches the value it was given. The index keeps each run's observed values, and
+  its layout changes, so it is rebuilt once and 0.9 scans instead of using it.
+- Add `CommandDelta`, `ContextDelta`, `ObservedDelta`, `Observed`, and `ObservedFilter`,
+  and `observed` on `RunRecord` and `Attempt`.
+- Remove the `examples/0.7` branch and the link to it.
+
 ## 0.9.0 - 2026-11-22
 
 This release changes the stored record format so that later releases can add to it

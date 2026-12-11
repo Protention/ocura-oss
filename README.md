@@ -114,19 +114,41 @@ child pathway: pathway-ce4c71137dd449398fe2b4e0198c83c3
   source run: passed 0.056063s
   child run: passed 0.061312s
   run parameters: changed count (1 -> 2)
+  command: changed (--command shows how)
+  context: not recorded
 ```
 
 `compare` reports each variant's relationship to its source, parameter changes,
 outcomes, and timing. `parameters` is how the branch differs from the pathway it
-came from; `run parameters` is how the labels the two runs recorded differ. With no
-`--from`, it compares the newest baseline that has a branch. Read the recorded
-output logs for workload-specific metrics, such as validation loss or accuracy.
+came from; `run parameters` is how the labels the two runs recorded differ, and
+`command` is whether the recorded commands differ. A changed label whose value is
+missing from the command is listed as `not in the command`, so a run labeled
+`batch=4` that ran with `--batch 8` is visible. With no `--from`, `compare` uses the
+newest baseline that has a branch. Read the recorded output logs for
+workload-specific metrics, such as validation loss or accuracy.
 
 **Parameters are recorded labels.** Set actual inputs in your command as well:
 `--param batch=4 -- python train.py --batch 4`. A run on a branch records the
 branch's parameters without repeating them, and can add or replace labels with its
 own `--param`. To declare a value once, add `--substitute` and write `"{batch}"` in
 the command.
+
+**Values can be read from your project instead.** Say where they live in an
+`ocura-oss.toml` beside the code, and each run of that script records what it found,
+with no `--param`:
+
+```toml
+["train.py"]
+batch = "arg:--batch"
+lr = "file:config.toml:train.lr"
+seed = "env:SEED"
+dropout = "var:settings.DROPOUT"
+epochs = "argparse:epochs"
+```
+
+`var:` and `argparse:` are reported by a Python program as it ends: a variable's last
+value, and what `argparse` returned. `compare` reports how the observed values differ and any label that contradicts one.
+Your scripts need no changes, import nothing, and never read this file. See [observed values](https://github.com/Protention/ocura-oss/blob/main/docs/state-and-verification.md#observed-values).
 
 **What a run ran against is recorded on request.** `--context` records the operating
 system, the git revision, and whether the work tree had uncommitted changes.
@@ -136,9 +158,9 @@ system, the git revision, and whether the work tree had uncommitted changes.
 ocura-oss run --context --context-file requirements.lock -- python train.py
 ```
 
-`show <run-id> --json` returns both under the run's `context`. Nothing about the
-surroundings is recorded without these options, and they describe the launch
-without snapshotting files or installed packages. See [launch context](https://github.com/Protention/ocura-oss/blob/main/docs/state-and-verification.md#optional-launch-context).
+`show <run-id> --json` returns both under the run's `context`. Apart from
+values you map, nothing about the surroundings is recorded without these options,
+and they describe the launch without snapshotting files or installed packages. See [launch context](https://github.com/Protention/ocura-oss/blob/main/docs/state-and-verification.md#optional-launch-context).
 
 Omit `--json` for terminal output. By default, `run` streams the command's output
 while retaining stdout and stderr logs; `--json` or `--quiet` keeps that output in

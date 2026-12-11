@@ -81,11 +81,14 @@ Version 0.8 ignores the `notes/` directory.
 cache, not part of the ledger: verification and the manifest ignore it, and deleting
 it loses nothing.
 
-It records where each branch point falls in finish order, so `runs` and `show` open
-only the records they return instead of every one. For example, `runs --limit 20` on
-a ledger of 20,000 runs reads about 20 branch point records where a scan reads 20,000.
-Every run those commands return is still read from its JSON record and checked, so a
-wrong index cannot change what a run says.
+It records where each branch point falls in finish order, and each run's
+[observed values](#observed-values), so `runs` and `show` open only the records they
+return instead of every one. For example, `runs --limit 20` on a ledger of 20,000 runs
+reads about 20 branch point records where a scan reads 20,000, and `runs --observed`
+compares the values in the index instead of opening every run record. Every run those
+commands return is still read from its JSON record and checked, so a wrong index cannot
+change what a run says. A run whose record does not match a filter it was chosen by
+drops the index, and the command scans instead.
 
 Each row is tied to its record file's size and modification time. A record that is
 new or changed is read again the next time `runs` or `show` is used; `run` itself
@@ -274,7 +277,7 @@ The operating system releases the lock when the recording process exits for any 
 | The run record | `completed` | The missing branch point, carrying the run record's recorded outcome |
 | The run record and branch point | `cleared` | Nothing new; the leftover attempt record is removed |
 
-An `abandoned` run record states what is known and nothing else. It keeps the start time, recorded command, and declared parameters, and has no finish time, duration, return code, or launch category. Whatever output had been captured is retained: recovery measures each log as it finds it and records that size and digest, so the logs verify from then on. An abandoned run record's branch point is branchable, like any other.
+An `abandoned` run record states what is known and nothing else. It keeps the start time, recorded command, declared parameters, and [observed values](#observed-values), and has no finish time, duration, return code, or launch category. Whatever output had been captured is retained: recovery measures each log as it finds it and records that size and digest, so the logs verify from then on. An abandoned run record's branch point is branchable, like any other.
 
 Running attempts are never touched by recovery. Recovery needs each abandoned attempt's lock to itself, and waits about a quarter of a second for a reader that is checking the same attempt. If a reader holds on longer than that, recovery leaves that attempt for the next call; verification keeps reporting it as abandoned in the meantime.
 
@@ -386,7 +389,7 @@ See the [Python API](python-api.md#storeread_verified_log) for usage and errors.
 
 Run records retain command arguments, outcomes, timing, return codes, declared parameters, log paths, byte counts, and log digests. Logs retain command output. Pathways retain branch reasons and effective declared parameters. An unfinished attempt retains the same command arguments and declared parameters as the run record it becomes.
 
-Environment values are inherited by the child process but are not serialized. Dependency versions, workspace contents, process memory, network activity, and external-system state are not recorded. The source revision is recorded only when [launch context](#optional-launch-context) is requested.
+Environment values are inherited by the child process but are not serialized, except variables mapped as [observed values](#observed-values). Dependency versions, workspace contents, process memory, network activity, and external-system state are not recorded. The source revision is recorded only when [launch context](#optional-launch-context) is requested.
 
 ### Optional launch context
 
@@ -406,6 +409,60 @@ Context is a description, not a guarantee:
 - A revision and file digests narrow down what ran. They do not make a command reproducible or restore a workspace.
 
 The `context` field is absent from a record written without these options.
+
+### Observed values
+
+A project can say where its values live in `ocura-oss.toml`, in the project root. Each section names a script, and each entry maps a parameter name to a source:
+
+```toml
+["train.py"]
+batch = "arg:--batch,-b"
+fast = "flag:--fast"
+lr = "file:config.toml:train.lr"
+seed = "env:SEED"
+dropout = "var:settings.DROPOUT"
+epochs = "argparse:epochs"
+```
+
+| Source | Records | When it is not there |
+| --- | --- | --- |
+| `arg:--NAME` | The option's value in the command, as `--NAME VALUE` or `--NAME=VALUE`. Several spellings are separated by commas, and the last one given wins | Not observed |
+| `flag:--NAME` | `true` when the command has the option | Not observed. It is not recorded as false, because another spelling may have set it |
+| `file:PATH:KEY` | The value at a dotted key in a `.toml` or `.json` file inside the project root | The run stops before launch |
+| `env:NAME` | The variable the command inherits | Not observed |
+| `var:NAME` or `var:MODULE:NAME` | The last value of a module variable in a Python program: in the script itself, or in a module it imported. Dots reach into it, as in `var:config.train.lr` | Not observed |
+| `argparse:NAME` | What `argparse` returned in a Python program, wherever the program keeps it. Use the attribute's name, such as `batch_size` | Not observed |
+
+Ocura OSS reads the project; the project does not depend on Ocura OSS. A script imports nothing, and runs the same without it. The command and its files are the same with and without the mapping.
+
+- A section with one word applies when the command runs it: the program itself, or the script or module that Python runs. `train.py` covers `python -u src/train.py`, and `pkg.train` covers `python -m pkg.train`. A script that is another program's input, as in `python -m py_compile train.py`, is not covered.
+- A section with several words names a script with those words, or else a launcher and then, in order, tokens after it: `["torchrun train.py"]` covers `torchrun --nproc 4 train.py`. A command that no section names records nothing. Nothing inside a shell string, such as `bash -c "python train.py"`, is found.
+- A value is stored as text in the record's `observed` object, apart from `declared_parameters`, with its `source`. Its `type` is the Python type a file or program gives it, and null for an argument or variable of the environment, whose type only the command decides. One that could not be observed has a null `value` and a `reason`, and no label is used in its place.
+- Numbers, strings, booleans, nulls, dates, and lists of those other than dates are recorded, up to 64 KiB. A table is not, because it can hold values that nobody named: map one of its keys.
+- A mapping that cannot be understood, or a file outside the project root, stops the run before launch. Links are followed before that is checked. YAML is not read, because the standard library has no reader for it.
+
+An observed value is shown by `run`, `show`, and `compare`, and `runs --observed` finds runs by [a value or range](cli.md#runs-and-show). A name that looks like a secret, such as `env:API_KEY`, is refused; write `env!:API_KEY` to record it anyway. A masked argument is never recorded, and a value that a program reports is left out, before it leaves the program, when it contains one or is the same number. A program on Python before 3.10 reports nothing when the command has a masked argument. Other values derived from a masked argument cannot be recognized.
+
+#### What each source shows
+
+`arg:`, `flag:`, `file:`, and `env:` record what the command was given, frozen when it launches: a command with `env:`, `var:`, or `argparse:` entries is launched with the same copy of the environment that was read. Nothing is observed from an environment that cannot be copied exactly, such as one that repeats a name, and the command inherits it as usual. A program can still ignore or replace a value. `var:` and `argparse:` record what a Python program held.
+
+Options are read from the tokens after the script and before any `--`. Only the command's own parser knows what they mean, so a value is not observed when another token might set it: a shorter form (`--bat`), another spelling (`-batch`, `--batch_size` for `--batch-size`), a joined short option (`-b8`, `-vb8`, `-b=8`), `--no-NAME`, or an argument file (`@NAME`). Map such an option too if it is a separate one. Three things cannot be recognized: an alias that is not in the mapping, an option that takes several values, and an option that the parser reads as the value of the one before it. `argparse:` has none of these limits.
+
+A Python program reports its own values as it exits, which has these limits:
+
+- `var:` gives the last value, not each value it had. A variable inside a function cannot be read; `argparse:` can, because it keeps what was returned.
+- Reading an attribute is what Python does for `config.train.lr`, so a property or `__getattr__` runs. A dictionary or module is looked into directly.
+- Nothing is observed after `os._exit`, a crash, or a forced stop, and when Python ignores the reader: with `-I`, `-E`, or `-S`, those options in the first line of a script that `py` runs, or an embedded Python with a `._pth` file. The reader is not added where this can be seen beforehand, so a worker cannot load it instead.
+- Python must be given the script, as in `python train.py`. A section that names a launcher, or a script run by its own `#!` line as `./train.py`, reports nothing this way.
+- Only the process that was launched reports, never its workers. `py` in an activated virtual environment starts Python two processes away and is not observed; use `python`.
+- `argparse:` is not observed when two calls returned different values, in one thread or several, or when the parser rejected the command. A library that changes the values after `argparse` returns them, such as one that merges a configuration file, is not followed.
+
+For these two sources only, Ocura OSS adds a temporary directory to `PYTHONPATH` so that Python loads a small reader as it starts. The reader restores `PYTHONPATH` and `sys.path`, runs the project's own `sitecustomize` if it has one, and imports no module that the project could replace, all before the script starts. With `argparse:` it wraps the parsing methods of `ArgumentParser` once the program imports it. The directory is removed when the run ends; one whose recorder is killed stays in the system's temporary directory.
+
+#### Earlier releases
+
+The `observed` field is absent without a mapping, and 0.8 and 0.9 ignore it. They also drop it when they finish an attempt: **recover an unfinished attempt with this release**, because 0.8 or 0.9 would write an `abandoned` run without its observed values, and that run verifies.
 
 ### Keeping sensitive values out of records
 
