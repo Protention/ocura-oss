@@ -1,0 +1,36 @@
+{
+  "schema_version": 4,
+  "kind": "run",
+  "payload": {
+    "id": "run-e1c1434dba8a4ccc9a08e767520c5d5c",
+    "pathway_id": "pathway-e1a69943528d4d489d012c5620459eb0",
+    "started_at": "2026-12-12T19:53:39.212404+00:00",
+    "finished_at": "2026-12-12T19:53:39.396980+00:00",
+    "duration_seconds": 0.178586,
+    "outcome": "launch_failed",
+    "return_code": null,
+    "launch_error_category": "executable_not_found",
+    "declared_parameters": {},
+    "command": [
+      "ocura-fixture-no-such-executable"
+    ],
+    "masked_arguments": [],
+    "output_capture": "full",
+    "streams": {
+      "stdout": {
+        "log": ".ocura-oss/logs/run-e1c1434dba8a4ccc9a08e767520c5d5c.stdout.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stderr": {
+        "log": ".ocura-oss/logs/run-e1c1434dba8a4ccc9a08e767520c5d5c.stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  },
+  "checksum": {
+    "algorithm": "sha256",
+    "value": "80e38561f66c8c61c25f8fcd1579655f2a027d3678096a64aaef2a0d9536a829"
+  }
+}

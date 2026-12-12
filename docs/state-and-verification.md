@@ -176,7 +176,7 @@ From schema 4 on, a record changes in one of three ways:
 
 A new kind of fact goes in its own record kind and directory, as notes do; earlier releases do not look inside directories they do not know. Every file a record refers to is named under `streams` in its payload.
 
-The repository keeps a small ledger in the 0.8.0 layout as a test fixture. Every later release that reads schema 3 must verify it unchanged.
+The repository keeps small ledgers in the 0.8.0 and 0.9.0 layouts as test fixtures. Every later release that reads schema 3 or 4 must read the matching one unchanged.
 
 This describes how the format changes. It is not a commitment that schema 4 is final: the 0.x status in the [overview](index.md#project-status) still applies.
 
