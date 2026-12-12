@@ -450,14 +450,11 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     compare_parser = subparsers.add_parser(
         "compare",
         help="compare two finished runs or a source with its branches",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Give two run IDs in order to compare those exact runs, including retries.\n"
-            "With no run IDs, compare a branch point's source run with every child pathway"
-            " created from it. State is ready when every child has terminal"
-            " evidence, partial when at least one child lacks evidence, and"
-            " no_branch when there are no children. Returns exit code 2 if"
-            " required records or logs fail verification."
+            "Give two run IDs to compare those exact attempts in order. With no run IDs,"
+            " compare a source with the newest run on each branch. The branch view reports"
+            " ready, partial or no_branch. Both views verify captured output. Invalid"
+            " records or logs give exit code 2."
         ),
     )
     compare_parser.add_argument(
@@ -1317,8 +1314,8 @@ def _print_pair(pair: model.RunComparison, *, include_command: bool) -> None:
 
     relation = {
         "same_pathway": "same pathway",
-        "right_from_left": "right branched from left",
-        "left_from_right": "left branched from right",
+        "right_from_left": "right is on a branch from left",
+        "left_from_right": "left is on a branch from right",
         "no_direct_branch": "no direct branch recorded",
     }
     print(f"comparison: two runs ({relation[pair.relationship]})")
@@ -1333,7 +1330,11 @@ def _print_pair(pair: model.RunComparison, *, include_command: bool) -> None:
         print(f"  observed: {keys(pair.observed)}")
     context = pair.context
     if context.source_recorded and context.child_recorded:
-        facts = ["changed " + ", ".join(pair.changed_context)] if pair.changed_context else []
+        facts = []
+        if changed := pair.changed_context:
+            facts.append("changed " + ", ".join(changed))
+        if unknown := pair.unknown_context:
+            facts.append("recorded on one side only (" + ", ".join(unknown) + ")")
         if context.both_dirty:
             facts.append("both runs had uncommitted changes, which are not compared")
         detail = "; ".join(facts) or "unchanged"

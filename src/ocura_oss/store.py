@@ -913,7 +913,7 @@ class Store:
         self.require()
         validated: dict[str, object] = {}
         record = self._load_run(run_id, frozenset(), validated)
-        found = self._terminal_point(run_id)
+        found = next(self._terminal_points(run_id), None)
         branch_point = None
         children: tuple[model.Pathway, ...] = ()
         if found is not None:
@@ -1043,24 +1043,29 @@ class Store:
             "branch_point", branch_point_id, model.branch_point_from_payload
         )
 
-    def _terminal_point(self, run_id: str) -> model.BranchPoint | None:
-        """Find the branch point that ends a run, through the index when there is one."""
+    def _terminal_points(self, *run_ids: str) -> Iterator[model.BranchPoint]:
+        """Find the terminal points of specific runs, checking every indexed hit."""
+        wanted = set(run_ids)
         found = self._index()
-        if found is not None:
+        # A first comparison already has two IDs. It can scan once without
+        # building a database. Reuse one when runs or show has prepared it.
+        if found is not None and (len(wanted) == 1 or found.path.is_file()):
             try:
-                name = found.of_run(run_id)
-                if name is None:
-                    return None
-                point = self._indexed_point(name)
-                if point.run_id == run_id:
-                    return point
-                found.discard()
+                names = found.of_runs(run_ids)
+                # A missing point or duplicate may be genuine. Check the files
+                # directly in either case before reporting incomplete evidence.
+                if len(names) == len(wanted):
+                    selected = [self._indexed_point(name) for name in names]
+                    if {point.run_id for point in selected} == wanted:
+                        yield from selected
+                        return
+                    found.discard()
             except (index.Unavailable, NewerRecord):
                 pass
         points = self._iter_typed(
             self.branch_points_dir, "branch_point", model.branch_point_from_payload
         )
-        return next((point for point in points if point.run_id == run_id), None)
+        yield from (point for point in points if point.run_id in wanted)
 
     def list_branch_points(self) -> list[model.BranchPoint]:
         """Return validated branch points in reverse creation order."""

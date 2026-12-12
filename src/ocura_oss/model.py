@@ -1533,12 +1533,23 @@ class RunComparison:
     context: ContextDelta = field(repr=False)
     output: Mapping[str, StreamDelta]
 
+    def _context_names(self, *, missing: bool) -> tuple[str, ...]:
+        names = {
+            "files" if name.startswith("file:") else name
+            for name, sides in self.context.changed.items()
+            if (None in sides.values()) == missing
+        }
+        return tuple(sorted(names))
+
     @property
     def changed_context(self) -> tuple[str, ...]:
-        """Names of changed facts, grouping all file names together."""
-        return tuple(
-            sorted({"files" if k.startswith("file:") else k for k in self.context.changed})
-        )
+        """Facts measured on both sides that differ, grouping file names together."""
+        return self._context_names(missing=False)
+
+    @property
+    def unknown_context(self) -> tuple[str, ...]:
+        """Facts present on one side only when both runs recorded context."""
+        return self._context_names(missing=True)
 
     def to_dict(self, *, include_command: bool = False) -> dict:
         command: dict = {
@@ -1561,6 +1572,7 @@ class RunComparison:
                 "right_recorded": self.context.child_recorded,
                 "both_dirty": self.context.both_dirty,
                 "changed": list(self.changed_context),
+                "unknown": list(self.unknown_context),
             },
             "output": {k: v.to_dict() for k, v in self.output.items()},
         }

@@ -84,9 +84,9 @@ Version 0.8 ignores the `notes/` directory.
 
 ### The index
 
-`index.sqlite` appears with the first `runs` or `show` after a run finishes. It is a
-cache, not part of the ledger: verification and the manifest ignore it, and deleting
-it loses nothing.
+`index.sqlite` can appear with the first `runs` or `show` after a run finishes.
+`compare RUN_A RUN_B` can reuse an existing index. Verification and the
+manifest ignore this disposable cache.
 
 It records where each branch point falls in finish order, and each run's
 [observed values](#observed-values), so `runs` and `show` open only the records they
@@ -95,10 +95,13 @@ reads about 20 branch point records where a scan reads 20,000, and `runs --obser
 compares the values in the index instead of opening every run record. Every run those
 commands return is still read from its JSON record and checked, so a wrong index cannot
 change what a run says. A run whose record does not match a filter it was chosen by
-drops the index, and the command scans instead.
+drops the index, and the command scans instead. Two-run comparisons use the
+index to locate terminal points, then check both points, records, lineage and
+captured logs. If the lookup misses a run, returns duplicates or disagrees
+with a selected record, the command scans the branch points.
 
 Each row is tied to its record file's size and modification time. A record that is
-new or changed is read again the next time `runs` or `show` is used; `run` itself
+new or changed is read again the next time its index table is used. `run` itself
 never touches the index. An index that is damaged, locked by another process, or
 written by a later version is not used, and the command scans the records as it does
 in a small ledger. The same happens under `--archive`, on a read-only project, and

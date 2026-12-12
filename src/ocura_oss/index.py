@@ -84,13 +84,12 @@ class Index:
             ).fetchone()
         return names, unplaced
 
-    def of_run(self, run_id: str) -> str | None:
-        """Return the ID of the branch point that ends *run_id*, if it has one."""
+    def of_runs(self, run_ids: tuple[str, ...]) -> list[str]:
+        """Find all terminal point IDs for one or two runs in a single sync."""
+        marks = ", ".join("?" for _ in run_ids)
         with self._synced("points") as connection:
-            row = connection.execute(
-                "SELECT name FROM points WHERE run_id = ?", [run_id]
-            ).fetchone()
-        return None if row is None else row[0]
+            query = f"SELECT name FROM points WHERE run_id IN ({marks})"
+            return [name for (name,) in connection.execute(query, run_ids)]
 
     def runs(self) -> list[Facts]:
         """Return each readable run's ID, pathway, outcome, and observed values as JSON."""

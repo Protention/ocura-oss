@@ -51,6 +51,7 @@ class CompareRunsTests(unittest.TestCase):
         path.unlink()
         ids = first.id, second.id
         result = compare_runs(*ids, root=self.root)
+        self.assertFalse((self.store.state_dir / "index.sqlite").exists())
         self.assertEqual(result.relationship, "same_pathway")
         self.assertEqual(result.parameters["changed"], ("count",))
         self.assertEqual(result.parameters["left_only"], ("seed",))
@@ -174,6 +175,19 @@ class CompareRunsTests(unittest.TestCase):
         child = compare(root=self.root).children[0]
         self.assertEqual(child.observed.unknown["batch"], {"source": None, "child": "8"})
 
+    def test_changing_which_files_were_recorded_does_not_imply_their_bytes_changed(self):
+        for name in ("left.txt", "right.txt"):
+            (self.root / name).write_text("same", "utf-8")
+        a = self.record(context_files=["left.txt"]).record
+        b = self.record(context_files=["right.txt"]).record
+        context = json.loads(self.invoke(a.id, b.id, "--json"))["context"]
+        self.assertEqual(context["changed"], [])
+        self.assertEqual(context["unknown"], ["files"])
+        text = self.invoke(a.id, b.id)
+        self.assertIn("recorded on one side only", text)
+        self.assertNotIn("changed files", text)
+        self.assertNotIn(".txt", text)
+
     def test_masking_on_either_side_withholds_the_command_even_with_command_requested(self):
         masked = self.record("print('masked')", masked_arguments=[2]).record
         visible = self.record("print('VISIBLE')").record
@@ -203,6 +217,7 @@ class CompareRunsTests(unittest.TestCase):
         ids = left.record.id, right.record.id
         point = right.branch_point
         path = self.store.branch_points_dir / f"{point.id}.json"
+        self.store.list_runs()  # Warm the index before changing the branch points.
         duplicate = replace(point, id=model.make_id("branch_point"))
         self.store._save_branch_point(duplicate)
         with self.assertRaisesRegex(StoreError, "multiple branch points"):

@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ocura_oss import index, model, run
+from ocura_oss import branching, index, model, run
 from ocura_oss.store import STATE_DIR_NAME, Store
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ledger-0.8.0" / "state"
@@ -80,6 +80,20 @@ class IndexTests(unittest.TestCase):
         failed = [(len(expected[2]["runs"]),)]
         self.assertEqual(self.sql("SELECT COUNT(*) FROM points WHERE outcome = 'failed'"), failed)
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name = 'kept'"), [])
+
+    def test_explicit_comparison_checks_indexed_points_and_scans_on_disagreement(self):
+        a, b, other = (item.run.id for item in self.store.list_runs(limit=3).runs)
+        expected = branching.compare_runs(Store(self.root, archive=True), a, b)
+        # Only the two selected point records are needed on a warm index.
+        with mock.patch.object(self.store, "_iter_typed", side_effect=AssertionError("scan")):
+            self.assertEqual(branching.compare_runs(self.store, a, b), expected)
+        # The same number of hits, but one row points to another run.
+        self.sql(
+            f"UPDATE points SET run_id = CASE run_id WHEN '{a}' THEN '{other}' "
+            f"WHEN '{other}' THEN '{a}' ELSE run_id END"
+        )
+        self.assertEqual(branching.compare_runs(self.store, a, b), expected)
+        self.assertFalse(self.file.exists())
 
     def test_an_index_that_cannot_be_used_means_a_scan(self):
         expected = self.scanned()

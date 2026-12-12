@@ -80,7 +80,7 @@ the [naming guide](naming-migration.md) lists the replaced names and ID prefixes
 
 | Returned field | Meaning | Use it for |
 | --- | --- | --- |
-| `run_id` | This run record | `logs ID` or `show ID` |
+| `run_id` | This run record | `logs ID`, `show ID` or `compare ID OTHER_RUN_ID` |
 | `branch_point_id` | This run's terminal branch point | `run --from ID --reason TEXT` or `compare --from ID` |
 | `pathway_id` | The pathway containing this run | A later `run --pathway ID` on that same line of work |
 | `outcome` | The recorded execution outcome | Decide what evidence to inspect before continuing |

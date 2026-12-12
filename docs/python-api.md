@@ -1694,6 +1694,7 @@ give `StreamDelta(0, 0, False)`. `to_dict()` returns the three fields and
 | `command` | `CommandDelta` with token differences, or `None` if either run masked arguments. No child-specific label check |
 | `context` | Full `ContextDelta`. The existing `source` and `child` fields here mean left and right |
 | `changed_context` | Tuple of changed fact names with file paths grouped as `files` |
+| `unknown_context` | Tuple of one-sided fact names when both runs recorded context, with the same grouping |
 | `output` | Mapping from `stdout` and `stderr` to `StreamDelta` |
 
 `to_dict(*, include_command=False)` returns the [two-run JSON view](cli.md#two-specific-runs).

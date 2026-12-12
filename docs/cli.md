@@ -718,10 +718,12 @@ ocura-oss compare [--from BRANCH_POINT_ID] [--root PATH] [--command] [--json]
 Use `ocura-oss runs` to find the IDs. Supply exactly two different run IDs or
 unique prefixes, in the order you want. These may be independent attempts,
 earlier retries, or runs on different branches. Combining run IDs with `--from`
-is an error. The command checks both records and their lineage, scans branch
-points for one terminal point per run, and verifies the two runs' captured logs.
-An unreadable or damaged branch point can block the scan. Use `verify` for a
-check of the whole ledger including unrelated logs.
+is an error. The command checks both records and their lineage, looks up their
+terminal branch points, and verifies the two runs' captured logs. As with
+`show`, the [index](state-and-verification.md#the-index) can locate branch
+points. The records themselves are always read. A missing or duplicate lookup
+triggers a scan. An unreadable or damaged branch point can block it. Use
+`--archive` for a stable read-only copy and `verify` for a whole-ledger check.
 
 With two IDs the JSON document has these fields. There is no branch selection
 or `state` field.
@@ -733,7 +735,7 @@ or `state` field.
 | `parameters` | Lists of label names grouped by `changed`, `unchanged`, `left_only` and `right_only` |
 | `command` | `masked` and `changed`. When either side masked an argument, `changed` is null and tokens are withheld even with `--command`. Otherwise that flag adds `changes` with `left` and `right` token arrays |
 | `observed` | Lists of names grouped by `changed`, `unchanged`, `unknown`, `remapped`, `left_mismatch` and `right_mismatch`. A mismatch means a label disagrees with that run's observation. Null when neither run has a mapping |
-| `context` | `left_recorded`, `right_recorded`, `both_dirty` and a `changed` list of fact names. File changes are grouped as `files`. Check both recorded flags before interpreting an empty list |
+| `context` | `left_recorded`, `right_recorded`, `both_dirty` and two lists of fact names. When both runs recorded context, `changed` names differing facts present on both sides and `unknown` names facts present on only one side. File names are grouped as `files` in each list |
 | `output` | Verified stream comparisons as described below |
 
 This view leaves out label and observation values, file paths, branch reasons,

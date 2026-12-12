@@ -108,9 +108,7 @@ def compare_runs(store: Store, left_run_id: str, right_run_id: str) -> model.Run
     # A run record can exist before its terminal point is saved. Find both
     # points in one pass, including duplicates that a first-match lookup misses.
     points: dict[str, model.BranchPoint] = {}
-    for point in store.list_branch_points():
-        if point.run_id not in (left.id, right.id):
-            continue
+    for point in store._terminal_points(left.id, right.id):
         if point.run_id in points:
             raise StoreError(
                 f"run {point.run_id} has multiple branch points", code="integrity_error"
