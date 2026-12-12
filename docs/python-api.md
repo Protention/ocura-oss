@@ -1,6 +1,6 @@
 # Python API reference
 
-Version 0.9.0.
+Version 0.10.0.dev0.
 
 **`compare_runs`, `minimal`, `observe` and `observe_sha256` require the checkout build.**
 For the PyPI release, see the [0.9.0 Python API](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/python-api.md).
@@ -1988,9 +1988,7 @@ The destination is retained when it was created before the failure.
 ocura_oss.__version__: str
 ```
 
-Installed package version. Both the published 0.9.0 package and this development
-checkout report `"0.9.0"`. To check for the new Python comparison API, use
-`hasattr(ocura_oss, "compare_runs")`.
+Installed package version. This development checkout reports `"0.10.0.dev0"`.
 
 ## Typing
 

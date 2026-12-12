@@ -2,7 +2,7 @@
 
 This file records user-visible changes to Ocura OSS.
 
-## Unreleased
+## 0.10.0.dev0 - Unreleased
 
 - Compare any two finished attempts with `compare RUN_A RUN_B`, Python
   `compare_runs`, or the MCP `compare` tool's `runs` array. The order is explicit.

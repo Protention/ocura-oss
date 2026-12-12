@@ -22,9 +22,9 @@ import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 
-# Not a limit on features: it catches a file bundled by mistake. The 0.9 wheel is
-# about 76 KiB.
-WHEEL_BUDGET_BYTES = 112 * 1024
+# Not a limit on features: it catches a file bundled by mistake. The 0.10 wheel is
+# about 112 KiB.
+WHEEL_BUDGET_BYTES = 128 * 1024
 UNRELEASED = "Unreleased"
 
 _VERSION_LINE = re.compile(r'^__version__ = "([^"]+)"$', re.MULTILINE)

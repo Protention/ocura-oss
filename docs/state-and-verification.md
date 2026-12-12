@@ -1,6 +1,6 @@
 # State and verification
 
-Version 0.9.0.
+Version 0.10.0.dev0.
 
 **Minimal recording, observation mappings and the recovery rules for them require the checkout build.**
 For the PyPI release, see the [0.9.0 state and verification guide](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/state-and-verification.md).

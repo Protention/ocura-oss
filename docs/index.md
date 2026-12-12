@@ -1,6 +1,6 @@
 # Ocura OSS
 
-Version 0.9.0.
+Version 0.10.0.dev0.
 
 Keep the original error after you fix a failing command. Ocura OSS records
 runs in your project so you can compare two attempts, see which recorded inputs changed,
