@@ -412,6 +412,15 @@ class ContextTests(ProvenanceTestCase):
         self.assertEqual(self.store.load_run(record.id), record)
 
     @unittest.skipUnless(GIT, "requires git")
+    def test_git_add_skips_the_ledger_including_captured_logs(self):
+        self.git("init", "--quiet")
+        (self.root / "train.py").write_text("print('v1')\n", "utf-8")
+        self.run_plain()
+        self.git("add", ".")
+        staged = subprocess.check_output([GIT, "ls-files"], cwd=self.root)
+        self.assertEqual(staged.splitlines(), [b"train.py"])
+
+    @unittest.skipUnless(GIT, "requires git")
     def test_git_revision_and_dirty_state_are_recorded(self):
         self.git("init", "--quiet")
         (self.root / "train.py").write_text("print('v1')\n", "utf-8")

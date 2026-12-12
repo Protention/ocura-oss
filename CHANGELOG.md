@@ -4,6 +4,8 @@ This file records user-visible changes to Ocura OSS.
 
 ## Unreleased
 
+- Keep new ledgers out of ordinary Git adds. `init` and `demo` write a local
+  `.ocura-oss/.gitignore` without changing project files or existing ledgers.
 - Have `compare` report whether the recorded commands differ and how the recorded
   launch context differs. It lists a changed parameter label whose value is not in the
   command, such as `batch=4` on a run that used `--batch 8`. Arguments stay out of the

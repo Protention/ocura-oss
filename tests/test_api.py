@@ -184,6 +184,7 @@ class ProgrammaticWorkflowTests(unittest.TestCase):
         report = ocura_oss.run_demo(destination)
         self.assertEqual(report.root, destination.resolve())
         self.assertIs(report.comparison.state, ocura_oss.ComparisonState.READY)
+        self.assertEqual((report.root / ".ocura-oss" / ".gitignore").read_bytes(), b"*\n")
         self.assertTrue(ocura_oss.verify(destination).ok)
 
 

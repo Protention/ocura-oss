@@ -14,6 +14,7 @@ before 0.8.
 
 ```text
 .ocura-oss/
+  .gitignore
   ledger.json
   settings.json
   index.sqlite
@@ -37,6 +38,12 @@ before 0.8.
     <run-id>.stdout.log.gz
     <run-id>.stderr.log.gz
 ```
+
+New ledgers contain a `.gitignore` with the pattern `*`. This keeps an ordinary
+`git add .` from staging records, logs, and the ignore file itself. It leaves the
+project's ignore rules and existing ledgers alone. For an older ledger, add
+`.ocura-oss/` to your project's ignore rules. Review anything already tracked by
+Git or included in backups. The ignore file is outside verification and the manifest.
 
 `attempts/` holds one entry for each run that has started and is not yet finalized. It is empty when nothing is running and nothing was abandoned.
 

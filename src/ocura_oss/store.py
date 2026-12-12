@@ -1491,6 +1491,10 @@ class Store:
             raise StoreError(
                 f"cannot initialize: state directory already exists: {self.state_dir}"
             ) from None
+        # Keep ordinary Git adds from collecting arguments, notes, and logs.
+        # Write inside the new ledger before it holds any project data.
+        with (self.state_dir / ".gitignore").open("xb") as ignore:
+            ignore.write(b"*\n")
         for directory in (
             self.pathways_dir,
             self.runs_dir,
