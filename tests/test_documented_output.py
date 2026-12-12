@@ -4,6 +4,7 @@
 
 import contextlib
 import io
+import json
 import re
 import sys
 import tempfile
@@ -18,52 +19,41 @@ BLOCK = re.compile(r"```text\n(comparison: .*?)```", re.DOTALL)
 
 
 def shape(text):
-    """Replace the parts that differ between runs: identifiers and durations."""
+    """IDs, durations, platform newlines and Python's error text vary."""
     text = re.sub(r"[0-9a-f]{32}", "<id>", text)
+    text = re.sub(r"\b[1-9]\d* bytes\)", "<n> bytes)", text)
+    text = re.sub(r"\([1-9]\d* ->", "(<n> ->", text)
     return re.sub(r"\d+\.\d{6}s", "<seconds>", text)
 
 
 class DocumentedCompareOutputTests(unittest.TestCase):
-    def invoke(self, root, *arguments):
+    def invoke(self, root, *arguments, expected=0):
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = cli.main([arguments[0], "--root", str(root), *arguments[1:]])
-        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertEqual(code, expected, stderr.getvalue())
         return stdout.getvalue()
-
-    def field(self, text, label):
-        return next(
-            line.split(": ", 1)[1] for line in text.splitlines() if line.startswith(f"{label}: ")
-        )
 
     def documented_workflow(self, root):
         """Run the commands the documents list above the output block."""
-        self.invoke(root, "init", "--name", "example")
-        baseline = self.invoke(
-            root, "run", "--quiet", "--param", "count=1", "--", sys.executable, "-c", "print(1)"
-        )
-        branch = self.invoke(
-            root,
-            "branch",
-            "--from",
-            self.field(baseline, "branch point"),
-            "--reason",
-            "try count 2",
-            "--param",
-            "count=2",
-        )
-        self.invoke(
-            root,
+        self.invoke(root, "init")
+        check = (
             "run",
-            "--quiet",
-            "--pathway",
-            self.field(branch, "pathway"),
+            "--json",
+            "--context-file",
+            "settings.json",
             "--",
             sys.executable,
-            "-c",
-            "print(2)",
+            "-m",
+            "json.tool",
+            "settings.json",
         )
-        return self.invoke(root, "compare")
+        settings = root / "settings.json"
+        settings.write_text("[1,2,]\n", encoding="ascii")
+        failed = json.loads(self.invoke(root, *check, expected=1))
+        settings.write_text("[1,2]\n", encoding="ascii")
+        fixed = json.loads(self.invoke(root, *check))
+        return self.invoke(root, "compare", failed["run_id"], fixed["run_id"])
 
     def test_documents_show_what_compare_prints(self):
         with tempfile.TemporaryDirectory() as temporary:

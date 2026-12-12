@@ -45,11 +45,11 @@ ledgers written by 0.8; it does not read or convert formats from 0.7 and earlier
 
 | Workflow | What it demonstrates | Additional requirements |
 | --- | --- | --- |
-| [CI-report development](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/ci_report/README.md) | A failing baseline, the declared reason for a correction, and later inspection of verified evidence | None beyond Python and Ocura |
+| [CI-report development](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/ci_report/README.md) | A failing baseline, the declared reason for a correction, and later inspection of verified evidence | None beyond Python and Ocura OSS |
 | [Autoregressive training](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/autoregressive/README.md) | Compare a baseline with a longer training run and reconstruct the result | PyTorch or JAX; optional Ray |
 | [Dream replay](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/dream_replay/README.md) | Checkpointed training and policy replay over recorded branches | CPU PyTorch for training; no remote agent |
 | [Dream RSI](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/dream_rsi/README.md) | Experimental agent-directed training exploration and policy revision | CPU PyTorch and a signed-in Codex CLI for live agent calls |
 
 Dream replay and Dream RSI are experimental examples of what callers can build
-with Ocura. Each application owns its source copies, checkpoints, metrics, and
-replay policy; Ocura supplies execution records, lineage, and verified logs.
+with Ocura OSS. Each application owns its source copies, checkpoints, metrics, and
+replay policy. Ocura OSS supplies execution records, lineage, and verified logs.

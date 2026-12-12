@@ -54,4 +54,32 @@ ocura-oss verify --against retained.manifest
 Assert-Step "combined variation preserves manifest"
 ocura-oss demo --root (Join-Path $work "ocura-oss-demo")
 Assert-Step "demo"
+ocura-oss compare --root (Join-Path $work "ocura-oss-demo")
+Assert-Step "demo comparison"
+
+# Two ordinary attempts. The first command fails but emits a recorded run.
+$check = Join-Path $work "check"
+New-Item -ItemType Directory -Path $check | Out-Null
+Set-Location $check
+ocura-oss init
+Assert-Step "check init"
+Set-Content -Encoding ascii settings.json '[1,2,]'
+$failed = ocura-oss run --json --context-file settings.json -- python -m json.tool settings.json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 1) { throw "expected a failed check" }
+Set-Content -Encoding ascii settings.json '[1,2]'
+$fixed = ocura-oss run --json --context-file settings.json -- python -m json.tool settings.json | ConvertFrom-Json
+Assert-Step "fixed check"
+ocura-oss compare $failed.run_id $fixed.run_id
+Assert-Step "two-run comparison"
+$original = ocura-oss logs $failed.run_id --stream stderr --tail 3
+Assert-Step "original error"
+if (-not ($original -match "line 1 column")) { throw "missing original error" }
+$pair = ocura-oss compare $failed.run_id $fixed.run_id --json | ConvertFrom-Json
+Assert-Step "two-run comparison JSON"
+if ($pair.left.id -ne $failed.run_id -or $pair.right.id -ne $fixed.run_id) { throw "wrong run IDs" }
+if ($pair.left.return_code -ne 1 -or $pair.right.return_code -ne 0) { throw "wrong return codes" }
+if ($pair.command.changed -ne $false -or $pair.context.changed[0] -ne "files") { throw "wrong input change" }
+if ($pair.output.stderr.changed -ne $true) { throw "wrong stderr change" }
+ocura-oss verify
+Assert-Step "verify checks"
 Write-Output "quickstart passed in $work"

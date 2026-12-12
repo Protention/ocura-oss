@@ -2,155 +2,112 @@
 
 Version 0.9.0.
 
-A local execution ledger for recording, branching, and comparing command runs.
+Keep the original error after you fix a failing command. Ocura OSS records
+runs in your project so you can compare two attempts, see which inputs changed,
+and reopen the verified output without running the command again.
 
-Record a baseline, explain the next variation, and keep its result connected to the
-original run. Ocura OSS stores command arguments, outcomes, timing, output logs,
-declared parameters, and branch lineage in your project. It verifies the relevant
-records and logs before branching or comparing them.
-
-Use it from your terminal, Python scripts, or an AI agent with a shell. The CLI
-provides JSON output throughout the workflow; the Python API returns typed results.
-
-## New in 0.9.0
-
-Version 0.9 reads a ledger written by 0.8 and records into it without changing its
-format, so both versions can use the same project. Moving a ledger to the new record
-format is a choice: `ocura-oss settings upgrade=overwrite`. `verify` names records
-and logs written by a later version and leaves them alone, where it used to report
-damage. `run` shows output as the command writes it, and
-`ocura-oss settings compress=on` compresses large logs for every run in a project.
-See [ledgers written by 0.8](state-and-verification.md#ledgers-written-by-08).
-
-[`ocura-oss mcp`](cli.md#mcp) is a Model Context Protocol server: an agent
-client reads the ledger through it and can keep a run's note and tags, but cannot
-record or change a run. [`note` and `tag`](cli.md#note-and-tag) keep editable
-text and tags beside a finished run, and `runs --tag` lists the runs carrying a tag.
-`runs` and `show` keep an [index](state-and-verification.md#the-index) at
-`.ocura-oss/index.sqlite`, so they open only the records they return. None of these
-adds a dependency.
-
-Version 0.8 uses the names ledger, run, and branch point throughout, including
-stored IDs, directories, and JSON keys, and removes the older names. It does not
-read state written by 0.7 or earlier; the [naming guide](naming-migration.md) maps the old names.
-
-Version 0.7 added `runs` and `show` for history
-discovery, bounded verified log reads, opt-in [log compression](autocompression.md), and
-opt-in `--json-errors` for structured failures. It also adds
-`run --from ID --reason TEXT` to create and execute a variation in one call. The
-[history example](../examples/history/README.md) starts with only a project root, retains failed
-retries and empty variations, and returns verified excerpts with stable references.
-
-## Why use it
-
-Ocura OSS is built to just work. It aims to be the easiest way to start recording
-runs in a new project, especially for local development:
-
-- **Dependency free.** It needs Python 3.11 or later and nothing else. Installing
-  it adds no runtime dependencies to your project.
-- **Easy setup.** `pip install ocura-oss`, then `ocura-oss init`. There is no
-  server, database, or account, and nothing to configure. Every command accepts `--json`
-  and returns a documented exit code, so an AI agent with a shell can do the setup
-  and run the whole workflow.
-- **Easy to inspect and adapt.** Records are plain JSON files, and the typed
-  Python API is available alongside the CLI. The Apache-2.0 license permits
-  modifications without requiring you to publish them.
-
-To remove the ledger, delete `.ocura-oss/` in your project. That directory holds
-all ledger records and captured logs.
-
-## New in 0.6.0
-
-- **Apache-2.0 license.** Version 0.6.0 and later are released under the Apache
-  License 2.0. Versions 0.5.0 and earlier remain under MPL-2.0.
-- **IDs can be shortened.** `branch --from`, `compare --from`, and `run --pathway`
-  accept the first four or more hexadecimal characters of an ID when they match
-  one record.
-- **A run on a branch records the branch's parameters.** The child `run` no longer
-  repeats them. A `--param` on the run still replaces the value for its key.
-- **Stopping the recorder stops the command.** `ocura-oss run` handles `SIGTERM`,
-  `SIGHUP`, and Ctrl+Break like Ctrl+C and records the run as `interrupted`. If
-  the recorder is killed outright, Windows and Linux end the command; on macOS it
-  keeps running.
-- **The first error says what to do.** A command run where there is no state names
-  `ocura-oss init`, or the directory above that already holds state.
-
-## New in 0.5.0
-
-- **Unfinished runs stay visible.** Each run is journaled before its command starts.
-  If the recording process is interrupted twice or killed, `ocura-oss attempts` shows
-  the attempt and `ocura-oss recover` closes it as `abandoned` without inventing an outcome.
-- **Several runs can share one root.** Concurrent `run` processes are supported, and
-  `verify` and `compare` work while runs are in flight.
-- **Sensitive values can stay out of records.** `run --no-capture` writes no output
-  to disk, and `run --mask-arg` stores a placeholder for a chosen command token.
-- **One declaration can label and configure a run.** `run --substitute` fills `{KEY}`
-  in the command from the declared parameters and records what it used.
-- **Launch context is available on request.** `run --context` records the platform and
-  git revision; `--context-file` records a file's digest.
-- **Later rewrites can be detected.** `ocura-oss manifest` prints checksums to keep
-  elsewhere, and `verify --against` checks the state against them.
-- **Verification is stricter.** Every run record must have exactly one branch point.
-
-The core runtime still uses only the standard library. See
-[state and verification](state-and-verification.md) for the format, attempts,
-concurrent use, and the limits of each option.
+Use it from the terminal, Python, or a coding agent. Python 3.11 or later is
+required. There are no runtime dependencies, accounts, or servers to set up.
 
 ## Install and try
 
-Python 3.11 or later is required. Ocura OSS uses only the standard library at runtime.
-
-Install from [PyPI](https://pypi.org/project/ocura-oss/) in a virtual environment:
+In a virtual environment, install [Ocura OSS from PyPI](https://pypi.org/project/ocura-oss/)
+and choose a new directory for the demo.
 
 ```console
 python -m pip install ocura-oss
 ocura-oss demo --root ./ocura-oss-demo
+ocura-oss compare --root ./ocura-oss-demo
 ```
 
-The demo runs the complete workflow and retains a new directory for inspection.
-Its destination must not already exist. To install a repository checkout instead,
-run `python -m pip install .` from its root.
+Both runs pass. The comparison keeps the reason for the second run and the
+change in the `batch` label from 1 to 4. You can come back to this directory later.
 
-## Compare two runs
+**Working from this checkout?** Install it with `python -m pip install .` from
+the repository root. Comparing two run IDs, stream changes, observation mappings
+and the ledger's own Git ignore rule are unreleased. The
+[published 0.9.0 guide](https://github.com/Protention/ocura-oss/blob/v0.9.0/README.md)
+covers the version on PyPI.
 
-```console
-ocura-oss init --name example --json
-ocura-oss run --json --param count=1 -- python -c "print(1)"
-ocura-oss branch --json --from <branch-point-id> --reason "try count 2" --param count=2
-ocura-oss run --json --pathway <child-pathway-id> -- python -c "print(2)"
-ocura-oss verify --json
-ocura-oss compare --json
+## Compare two attempts
+
+Use the checkout build in an **empty scratch directory**. This example writes
+`settings.json` twice. The first check fails on a trailing comma. The second
+runs the same command against the corrected file. `--context-file` records
+the file's size and SHA-256 so a change is visible without storing the file.
+
+### Bash
+
+```bash
+ocura-oss init
+run_id() { python -c 'import json, sys; print(json.load(sys.stdin)["run_id"])'; }
+printf '%s\n' '[1,2,]' > settings.json
+failed=$(ocura-oss run --json --context-file settings.json -- python -m json.tool settings.json | run_id) || test "$?" = 1
+printf '%s\n' '[1,2]' > settings.json
+fixed=$(ocura-oss run --json --context-file settings.json -- python -m json.tool settings.json | run_id)
+ocura-oss compare "$failed" "$fixed"
+ocura-oss logs "$failed" --stream stderr --tail 3
 ```
 
-Use the baseline's `branch_point_id` to branch and the branch result's `id` for the
-child run. When typing an ID by hand, its first four or more hexadecimal characters
-are enough if they match one record.
+### PowerShell
 
-Without `--json`, `compare` prints:
+```powershell
+ocura-oss init
+Set-Content -Encoding ascii settings.json '[1,2,]'
+$failed = ocura-oss run --json --context-file settings.json -- python -m json.tool settings.json | ConvertFrom-Json
+Set-Content -Encoding ascii settings.json '[1,2]'
+$fixed = ocura-oss run --json --context-file settings.json -- python -m json.tool settings.json | ConvertFrom-Json
+ocura-oss compare $failed.run_id $fixed.run_id
+ocura-oss logs $failed.run_id --stream stderr --tail 3
+```
+
+### What changed?
+
+Your IDs, elapsed times, and byte counts will vary.
 
 ```text
-comparison: ready
-source branch point: branch-point-eb61ef56491042ae94e61d1387f3f0d5
-source pathway: pathway-1378d1d28cb54987b9e80d59d61aec74
-source run: passed 0.056063s
-child pathway: pathway-ce4c71137dd449398fe2b4e0198c83c3
-  reason: try count 2
-  parameters: added count=2
-  source run: passed 0.056063s
-  child run: passed 0.061312s
-  run parameters: changed count (1 -> 2)
-  command: changed (--command shows how)
-  context: not recorded
+comparison: two runs (same pathway)
+left run:  failed 0.413377s  exit 1  run-2bbd802c3adc40668bfddb89b5dd84e2
+right run: passed 0.249236s  exit 0  run-d02efcea1e444061827dfe1c9da075a5
+  labels: (none)
+  command: unchanged
+  context: changed files
+  stdout: changed (0 -> 21 bytes)
+  stderr: changed (70 -> 0 bytes)
 ```
 
-`compare` reports each variant's relationship to its source, parameter changes,
-outcomes, and timing. `parameters` is how the branch differs from the pathway it
-came from; `run parameters` is how the labels the two runs recorded differ, and
-`command` is whether the recorded commands differ. A changed label whose value is
-missing from the command is listed as `not in the command`, so a run labeled
-`batch=4` that ran with `--batch 8` is visible. With no `--from`, `compare` uses the
-newest baseline that has a branch. Read the recorded output logs for
-workload-specific metrics, such as validation loss or accuracy.
+The last command reopens the original error even though the file is now valid.
+Both commands check the captured bytes before returning a result. A stream
+recorded with `--no-capture` has an unknown change. An empty captured stream
+has a known size of zero.
+
+**Before recording your own work**, check what your command and any
+`ocura-oss.toml` mappings can expose. Arguments, labels, reasons, mapped values
+and logs can contain secrets. New ledgers include `.ocura-oss/.gitignore`.
+Ignore `.ocura-oss/` yourself for older ledgers and review already tracked files.
+
+## Choose the comparison
+
+- **Two runs you already made.** Find them with `ocura-oss runs`. Pass the two
+  run IDs to `ocura-oss compare RUN_A RUN_B` in the order you want. Unique
+  prefixes of at least four hexadecimal characters work too. This also
+  lets you pick an earlier retry.
+- **A planned variation.** Use a run's `branch_point_id` to record a reason.
+  In the example below replace `POINT` with that ID and supply your command.
+
+```console
+ocura-oss run --from POINT --reason "try a larger batch" --param batch=4 --substitute -- python train.py --batch "{batch}"
+ocura-oss compare --from POINT
+```
+
+A branch keeps the reason and the source. You manage your working files.
+`compare --from` shows the newest run on each branch. Bare `compare` chooses
+the newest source with branches, which may be older than your most recent runs.
+With no branches it reports `no_branch`. Both forms show the selected IDs.
+[Check the result before retrying a failed recording](automation.md#handle-uncertain-execution-without-duplicate-work).
+Repeating `run --from` creates another branch.
+
+## Record what changed
 
 **Parameters are recorded labels.** Set actual inputs in your command as well:
 `--param batch=4 -- python train.py --batch 4`. A run on a branch records the

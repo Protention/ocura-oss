@@ -94,9 +94,8 @@ ocura-oss show <run-id> --root ./experiment --command --json
 ```
 
 A nonzero workload exit can still return a complete run result with these IDs.
-Retain that result and inspect the logs. An Ocura error envelope is different:
-follow its execution state and known IDs as described below, rather than assuming
-that the workload did not run.
+Retain that result and inspect the logs. When Ocura OSS returns an error envelope,
+check its execution state and known IDs before deciding whether it is safe to retry.
 
 ## Consume saved output
 
@@ -130,8 +129,8 @@ verify the other stream, or verify the complete ledger. Keep the workflow's full
 > attempts and missing evidence explicitly.
 
 An AI agent can follow that instruction inside its existing execution environment.
-The caller supplies command permissions and isolation. Ocura records and checks
-local evidence; its checksums detect inconsistency without authenticating the writer.
+The caller supplies command permissions and isolation. Ocura OSS records and checks
+local evidence. Its checksums detect inconsistency without authenticating the writer.
 When the caller must be able to tell whether records were rewritten afterward, save
 `manifest` output outside the agent's reach and check it with `verify --against`.
 
@@ -155,11 +154,15 @@ lineage, not log contents. A bounded log read verifies the entire selected strea
 before returning the requested original-byte window; bounded output does not
 mean bounded verification I/O. Use `verify` for a whole-ledger check.
 
-Choose a baseline explicitly from the discovered history, then use
-`compare --from ID`. Automatic comparison selects the newest source with child
-pathways, which may be a different experiment once more work is added. Comparison
-reports the newest run for each child pathway; use `runs` to retain earlier retries
-in an account of the experiment.
+To compare two attempts, pass their full run IDs to `compare RUN_A RUN_B --json-errors`
+or the MCP `compare` tool's `runs` array. Check `left.id` and `right.id` in order.
+Each `output` stream has a `changed` flag. Treat `null` as unknown. Use `logs`
+with those same IDs to inspect the actual evidence.
+
+To review planned variations, pin the baseline with `compare --from BRANCH_POINT_ID`.
+It returns the latest run on each child pathway. Bare `compare` selects the newest
+source with children, which may belong to a different experiment. A successful
+exit can still mean `no_branch` or `partial`. Check `state` and the selected run IDs.
 
 For a large history, `runs --limit N --after ID` pages by branch point timestamp
 and ID. A walk in which every page reports `unfinished_attempts: 0` lists every
@@ -188,7 +191,7 @@ the workload never ran. Use `runs`, `show`, and `attempts` at the same root to
 reconcile evidence first. Retain a finalized failure as an attempt, and make any
 retry a deliberate new run. Wait for a running attempt. Recover an abandoned one
 only after its command has stopped; `recover` closes evidence and never restarts
-the workload. Ocura supplies no idempotency key or exactly-once execution guarantee.
+the workload. Ocura OSS supplies no idempotency key or exactly-once execution guarantee.
 
 A combined `run --from` call checks its input, creates the child, then records the
 command. A later storage failure can therefore leave an empty child even when
