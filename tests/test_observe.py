@@ -762,6 +762,30 @@ class ComparisonTests(ObserveTestCase):
         self.assertIn(ran["run_id"], output("runs", "--observed", "batch=3"))
         self.assertIn("runs not observed: 3", output("runs", "--observed", "lr=1"))
 
+    def test_search_separates_missing_mappings_from_missing_readings_in_mixed_history(self):
+        self.run_train()  # Older history, with no mappings.
+        self.map('batch = "arg:--batch"')
+        self.run_train("--batch", "9")  # Known mismatch even though seed was not mapped.
+        self.run_train("--batch", "8")
+        self.map('batch = "arg:--batch"', 'seed = "arg:--seed"')
+        self.run_train("--batch", "8", observe=False)
+        self.run_train("--batch", "8")  # Missing reading for a mapped seed.
+        matched = self.run_train("--batch", "8", "--seed", "1")
+        filters = ["batch=8", "seed=1"]
+        for store in (Store(self.root, archive=True), Store(self.root), Store(self.root)):
+            page = store.list_runs(observed=filters)
+            self.assertEqual([item.run.id for item in page.runs], [matched.id])
+            self.assertEqual((page.unmapped, page.unobserved), (3, 1))
+            self.assertEqual(page.to_dict()["unmapped"], 3)
+            self.assertEqual(store.list_runs().unmapped, 0)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = cli.main(
+                ["runs", "--root", str(self.root), "--observed", "batch=8", "--observed", "seed=1"]
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("runs not observed: 1", out.getvalue())
+        self.assertIn("runs missing a mapping: 3", out.getvalue())
+
     def test_observed_filters_take_ranges_shares_and_float_precision(self):
         for text, value, expected in (
             ("lr=1e-5..3e-4", "0.0003", True),

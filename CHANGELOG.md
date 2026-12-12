@@ -12,6 +12,8 @@ This file records user-visible changes to Ocura OSS.
   changes in branch comparisons. Missing capture gives an unknown change.
   Bare `compare` and `compare --from` keep their selection rules.
 - Treat a newly mapped key as unknown against an older run that lacks it.
+- In `runs --observed`, distinguish runs with no mapping for a requested key
+  (`unmapped`) from runs with a mapping and a missing value (`unobserved`).
 - Keep new ledgers out of ordinary Git adds. `init` and `demo` write a local
   `.ocura-oss/.gitignore` without changing project files or existing ledgers.
 - Have `compare` report whether the recorded commands differ and how the recorded

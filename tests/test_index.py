@@ -102,6 +102,9 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(self.sql("SELECT COUNT(*) FROM points"), [(0,)])  # A later version's.
 
     def test_observed_filters_read_the_index_and_check_the_records(self):
+        # Keep the existing 0.8 runs and explicitly move the fixture copy to
+        # schema 4 before starting mapped runs alongside them.
+        self.store.upgrade_records()
         (self.root / "t.py").write_text("import sys\nsys.exit('--lr' not in sys.argv)\n")
         mapping = '["t.py"]\nlr = "arg:--lr"\nseed = "arg:--seed"\n'
         (self.root / "ocura-oss.toml").write_text(mapping)
@@ -140,6 +143,8 @@ class IndexTests(unittest.TestCase):
             expected = pages()
         counts = [(len(page["runs"]), page["unobserved"]) for page in expected]
         self.assertEqual(counts, [count for *_, count in asks])
+        self.assertEqual(expected[0]["unmapped"], len(self.points))
+        self.assertEqual(expected[-1]["unmapped"], 0)  # Only the tagged run qualifies.
         self.assertEqual(pages(), expected)
         self.assertEqual(self.sql("SELECT COUNT(*) FROM runs WHERE observed LIKE '%lr%'"), [(4,)])
         self.sql("DROP TABLE runs")

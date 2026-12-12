@@ -493,15 +493,20 @@ match. Repeat it to require several:
 | `batch=32,64` | Any of these. Whole numbers match exactly, so `batch=32` does not match 33, but does match `32.0` |
 | `fast=true` | Text that is not a number, exactly as recorded |
 
-A value is compared as a number whenever its text is one, whatever its type, and
-`0012` is not a number. A run in which a filtered value was not observed is never
-kept; `unobserved` counts such runs on every page, leaving out any that another filter
-rejects, and the text view prints `runs not observed: N`.
+A value is compared as a number whenever its text is one, whatever its type.
+Leading zeros in `0012` keep it as text. Every requested value must be known
+and match. Two counts explain missing evidence across the full query, repeated
+on each page. A known mismatch or another filter excludes a run from both.
+
+- `unmapped` counts runs with no mapping for at least one requested key. These
+  may include older runs and runs recorded with `--no-observe`.
+- `unobserved` counts runs with all requested mappings but at least one missing
+  reading, such as a mapped option that the command omitted.
 
 JSON contains `runs` (the run summaries used by `compare`, plus `branch_point_id` and
 the run's `tags`),
 `next_after` (the last returned branch point ID when more matches exist, otherwise
-null), `unfinished_attempts`, `newer_runs`, `unobserved`, and
+null), `unfinished_attempts`, `newer_runs`, `unobserved`, `unmapped`, and
 `verification: {"scope": "records", "logs_checked": 0}`. `newer_runs` counts runs
 left out of the page because they [need a later version](state-and-verification.md#records-from-a-later-version)
 to read; the text view prints `runs not listed: N` when it is not zero.

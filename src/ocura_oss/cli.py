@@ -1127,6 +1127,8 @@ def _runs(args: argparse.Namespace) -> int:
             print(f"runs not listed: {page.newer_runs} (need a newer ocura-oss; see `verify`)")
         if page.unobserved:
             print(f"runs not observed: {page.unobserved} (a filtered value was not observed)")
+        if page.unmapped:
+            print(f"runs missing a mapping: {page.unmapped} (a filter key was not mapped)")
         print("verification: records checked; logs not checked")
     return EXIT_OK
 

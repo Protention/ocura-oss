@@ -837,9 +837,11 @@ store.inspect_run(run_id: str) -> RunInspection
 ```
 
 `RunPage` contains `runs: tuple[ListedRun, ...]`, `next_after: str | None`,
-`unfinished_attempts: int`, `newer_runs: int`, the number of runs left out because
-they need a later version to read, and `unobserved: int`, the number of runs left out
-only because a value in `observed` was not observed. `observed` takes the filters
+`unfinished_attempts: int` and `newer_runs: int` (runs that need a later reader).
+Each page also gives two counts across the query. `unmapped: int` counts runs
+missing a requested mapping. `unobserved: int` counts runs with all the mappings
+but at least one missing value. Other filters and known mismatches exclude
+runs from both counts. `observed` takes the filters
 that [`runs --observed`](cli.md#runs-and-show) does, such as `"lr=1e-5..3e-4"`, and
 a malformed one raises `StoreError` with code `invalid_input`. Each `ListedRun` holds `branch_point_id: str`,
 `run: RunSummary`, and the run's `tags: tuple[str, ...]`. `RunInspection` contains

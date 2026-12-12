@@ -146,8 +146,10 @@ class RunPage:
     ``unfinished_attempts`` counts runs not finished when the page was read.
     They can finish behind its cursor, so a walk is complete only if every page
     reported none. ``newer_runs`` counts runs left out of the page because they
-    need a newer version of the package to read. ``unobserved`` counts runs, on any
-    page, left out only because a filtered value was not observed.
+    need a newer version of the package to read. Of runs which no known value
+    ruled out, ``unmapped`` counts those lacking a requested mapping, and
+    ``unobserved`` those with all mappings but at least one value missing.
+    These two counts cover the full query on each page.
     """
 
     runs: tuple[ListedRun, ...]
@@ -155,6 +157,7 @@ class RunPage:
     unfinished_attempts: int
     newer_runs: int = 0
     unobserved: int = 0
+    unmapped: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -163,6 +166,7 @@ class RunPage:
             "unfinished_attempts": self.unfinished_attempts,
             "newer_runs": self.newer_runs,
             "unobserved": self.unobserved,
+            "unmapped": self.unmapped,
             "verification": {"scope": "records", "logs_checked": 0},
         }
 
@@ -794,9 +798,11 @@ class Store:
         if tag is not None:
             notes = self._iter_typed(self.notes_dir, "note", model.note_from_payload)
             tagged = frozenset(note.run_id for note in notes if tag in note.tags)
-        unobserved = 0
+        unobserved = unmapped = 0
         if filters:
-            tagged, unobserved = self._observed_runs(filters, pathway_id, outcome, tagged, scan)
+            tagged, unobserved, unmapped = self._observed_runs(
+                filters, pathway_id, outcome, tagged, scan
+            )
 
         def wanted(point: model.BranchPoint) -> bool:
             return (
@@ -854,6 +860,7 @@ class Store:
             unfinished_attempts=unfinished,
             newer_runs=newer,
             unobserved=unobserved,
+            unmapped=unmapped,
         )
 
     def _observed_runs(
@@ -863,8 +870,8 @@ class Store:
         outcome: model.Outcome | None,
         among: frozenset[str] | None,
         scan: bool,
-    ) -> tuple[frozenset[str], int]:
-        """Return the runs whose values pass, and how many more were not observed."""
+    ) -> tuple[frozenset[str], int, int]:
+        """Select matches and distinguish a missing reading from an absent mapping."""
         rows = None
         found = None if scan else self._index()
         if found is not None:
@@ -875,7 +882,9 @@ class Store:
             rows = [
                 (item.id, item.pathway_id, item.outcome.value, _observed(item)) for item in records
             ]
-        passed, unobserved = set(), 0
+        passed: set[str] = set()
+        unobserved = unmapped = 0
+        keys = {item.key for item in filters}
         for run_id, pathway, result, values in rows:
             if (
                 pathway_id not in (None, pathway)
@@ -883,12 +892,16 @@ class Store:
                 or (among is not None and run_id not in among)
             ):
                 continue
-            states = {_passes(item, values) for item in filters}
-            if states == {True}:
+            states = {_passes(item, values) for item in filters if item.key in values}
+            if False in states:
+                continue  # A known mismatch rules out the run regardless of missing values.
+            if not keys.issubset(values):
+                unmapped += 1
+            elif None in states:
+                unobserved += 1
+            else:
                 passed.add(run_id)
-            elif False not in states:
-                unobserved += 1  # It would pass, were its values observed.
-        return frozenset(passed), unobserved
+        return frozenset(passed), unobserved, unmapped
 
     def inspect_run(self, run_id: str) -> RunInspection:
         """Load one run with its lineage, terminal branch point, and child pathways.
