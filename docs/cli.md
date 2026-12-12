@@ -2,6 +2,9 @@
 
 Version 0.9.0.
 
+**Comparing two run IDs and `run --no-observe` require the checkout build.**
+For the PyPI release, see the [0.9.0 command reference](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/cli.md).
+
 Version 0.7 adds opt-in compression and the `logs`, `compress`, and
 `decompress` commands. See [log compression](autocompression.md).
 
@@ -10,7 +13,7 @@ evidence for a variation. Version 0.8 renamed stored IDs and JSON keys and remov
 the `chokepoints` command and `--atom` option; the [naming guide](naming-migration.md)
 maps the names used before 0.8.
 
-The `ocura-oss` command records trusted local command attempts, creates metadata branches, compares branch evidence, and verifies project-local state.
+The `ocura-oss` command records trusted local command attempts, creates metadata branches, compares runs, and verifies project-local state.
 
 ```text
 ocura-oss COMMAND [OPTIONS]

@@ -2,6 +2,9 @@
 
 Version 0.9.0.
 
+**Observation mappings and the recovery rules for them require the checkout build.**
+For the PyPI release, see the [0.9.0 state and verification guide](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/state-and-verification.md).
+
 Ocura OSS stores records and command output under `.ocura-oss/` in one project directory. It does not use a service or a global project index.
 
 The descriptive names are **ledger**, **run record**, and **branch point**.

@@ -6,8 +6,9 @@ Keep the original error after you fix a failing command. Ocura OSS records
 runs in your project so you can compare two attempts, see which recorded inputs changed,
 and reopen the verified output without running the command again.
 
-Use it from the terminal, Python, or a coding agent. Python 3.11 or later is
-required. There are no runtime dependencies, accounts, or servers to set up.
+Ocura OSS is a standalone Python package. Use it from the terminal, Python,
+or a coding agent. It requires Python 3.11 or later and has no runtime
+dependencies, accounts, or servers to set up.
 
 ## Install and try
 

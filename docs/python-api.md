@@ -2,6 +2,9 @@
 
 Version 0.9.0.
 
+**`compare_runs` and the `observe` argument require the checkout build.**
+For the PyPI release, see the [0.9.0 Python API](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/python-api.md).
+
 Version 0.7 adds opt-in compression, storage metadata, and conversion
 methods. See [log compression](autocompression.md).
 
@@ -1969,7 +1972,9 @@ The destination is retained when it was created before the failure.
 ocura_oss.__version__: str
 ```
 
-Installed package version. This release reports `"0.9.0"`.
+Installed package version. Both the published 0.9.0 package and this development
+checkout report `"0.9.0"`. To check for the new Python comparison API, use
+`hasattr(ocura_oss, "compare_runs")`.
 
 ## Typing
 
