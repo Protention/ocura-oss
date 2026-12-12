@@ -187,7 +187,7 @@ Run one trusted local command and record terminal evidence.
 ```text
 ocura-oss run [--root PATH] [--pathway ID | --from BRANCH_POINT_ID --reason TEXT]
               [--param KEY=VALUE] [--quiet] [--json] [--json-errors]
-              [--no-capture] [--mask-arg POSITION] [--substitute]
+              [--no-capture] [--no-observe] [--mask-arg POSITION] [--substitute]
               [--compress | --no-compress] [--compress-min-bytes N]
               [--context] [--context-file PATH] -- COMMAND...
 ```
@@ -206,7 +206,8 @@ The `--` separator is required. Ocura OSS options belong before it. Every token 
 | `--quiet` | flag | false | Retain output without mirroring it to the terminal |
 | `--json` | flag | false | Emit one result as JSON; retain child output in logs without streaming |
 | `--json-errors` | flag | false | Emit JSON results and structured errors with execution state and known IDs |
-| `--no-capture` | flag | false | Retain no stdout or stderr; the record states that output was not captured |
+| `--no-capture` | flag | false | Retain no stdout or stderr. Mapped values can still be recorded |
+| `--no-observe` | flag | false | Skip `ocura-oss.toml` and its mappings for this run. Other recording options still apply |
 | `--compress`, `--no-compress` | flag | the project's [`compress` setting](#settings) | Store this run's captured logs as gzip after finalization when that saves at least 10%, or keep them raw |
 | `--compress-min-bytes N` | nonnegative integer | `1048576` | Minimum original log size to compress; implies `--compress` |
 | `--mask-arg POSITION` | integer | none | Record `<masked>` in place of the `COMMAND` token at this zero-based position; repeatable |
@@ -252,6 +253,12 @@ a variation before executing it.
 #### Execution
 
 The command runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. Environment keys and values are not serialized, except variables mapped as [observed values](state-and-verification.md#observed-values). With a mapping, the result includes `observed`.
+
+Review `ocura-oss.toml` in the project root before running a command. To skip it
+entirely, even if it is invalid, use `run --no-observe`. Combine this with
+`--no-capture` to decline both mappings and output logs. The command arguments,
+declared labels, reason and any requested launch context are still recorded.
+A matched mapping requires a schema 4 ledger for [safe recovery](state-and-verification.md#earlier-releases).
 
 Stdout and stderr are captured as separate files under `.ocura-oss/logs/`. Unless `--quiet` or `--json` is present, the same bytes are also streamed to the terminal as the command writes them. A command that buffers its own output when it is not writing to a terminal appears late: Python does this for `print()`, so run it as `python -u` or set `PYTHONUNBUFFERED=1`.
 

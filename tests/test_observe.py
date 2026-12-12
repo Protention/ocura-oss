@@ -539,6 +539,44 @@ class ProgramTests(ObserveTestCase):
 
 
 class SectionTests(ObserveTestCase):
+    def test_observe_false_skips_the_project_file_and_preserves_normal_capture(self):
+        (self.root / observe.FILE_NAME).write_text("invalid [", "utf-8")
+        with mock.patch.object(observe, "capture", side_effect=AssertionError("mapping read")):
+            record = self.run_train("--batch", "8", observe=False)
+        self.assertIsNone(record.observed)
+        self.assertIn(b"--batch", self.logs(record)[0])
+        with self.assertRaisesRegex(StoreError, "observe must be a boolean"):
+            self.run_train(observe="false")
+
+    def test_no_observe_and_no_capture_are_independent(self):
+        self.map('batch = "arg:--batch"')
+        for flags, mapped, captured in (
+            (["--no-observe"], False, True),
+            (["--no-capture"], True, False),
+            (["--no-observe", "--no-capture"], False, False),
+        ):
+            with self.subTest(flags=flags), contextlib.redirect_stdout(io.StringIO()) as stdout:
+                code = cli.main(
+                    [
+                        "run",
+                        "--root",
+                        str(self.root),
+                        "--json",
+                        *flags,
+                        "--",
+                        sys.executable,
+                        "train.py",
+                        "--batch",
+                        "8",
+                    ]
+                )
+                self.assertEqual(code, 0)
+                doc = json.loads(stdout.getvalue())
+                record = Store(self.root).load_run(doc["run_id"])
+                self.assertEqual("observed" in doc, mapped)
+                self.assertEqual(record.observed is not None, mapped)
+                self.assertEqual(record.stdout_log is not None, captured)
+
     def test_a_section_applies_only_to_commands_that_name_it(self):
         self.assertIsNone(self.run_train().observed)
         for section, token, applies in (
@@ -553,7 +591,7 @@ class SectionTests(ObserveTestCase):
         ):
             with self.subTest(section=section, token=token):
                 self.map('batch = "arg:--batch"', section=section)
-                found = observe.capture(self.root, ["python", token, "--batch", "8"], ())
+                found = observe.capture(Store(self.root), ["python", token, "--batch", "8"], ())
                 self.assertEqual(found is not None, applies)
 
     def test_a_section_applies_to_the_program_that_runs_not_to_its_input(self):
@@ -751,6 +789,33 @@ class ComparisonTests(ObserveTestCase):
 
 
 class RecoveryTests(ObserveTestCase):
+    def test_only_mapped_pending_attempts_require_observation_aware_recovery(self):
+        self.map('batch = "arg:--batch"')
+        store = Store(self.root)
+        for mapped in (False, True):
+            with (
+                mock.patch.object(Store, "_save_run", side_effect=KeyboardInterrupt),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                self.run_train("--batch", "8", observe=mapped)
+            (path,) = store.attempts_dir.glob("*.json")
+            original = path.read_bytes()
+            payload = json.loads(original)["payload"]
+            self.assertEqual(payload.get("requires"), ["observed-recovery"] if mapped else None)
+            if mapped:
+                with mock.patch.object(model, "FEATURES", frozenset()):
+                    with self.assertRaisesRegex(StoreError, "observed-recovery"):
+                        store.recover()
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertFalse((store.runs_dir / path.name).exists())
+            (closed,) = store.recover()
+            final = json.loads((store.runs_dir / path.name).read_bytes())["payload"]
+            self.assertNotIn("requires", final)
+            self.assertEqual("observed" in final, mapped)
+            if mapped:
+                self.assertEqual(self.seen(store.load_run(closed.run_id)), {"batch": "8"})
+            self.assertTrue(store.verify_state().ok)
+
     def test_an_abandoned_attempt_keeps_what_was_observed(self):
         self.map('batch = "arg:--batch"', 'x = "var:X"')
         with (

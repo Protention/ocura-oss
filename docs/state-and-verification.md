@@ -448,7 +448,16 @@ Ocura OSS reads the project; the project does not depend on Ocura OSS. A script 
 - Numbers, strings, booleans, nulls, dates, and lists of those other than dates are recorded, up to 64 KiB. A table is not, because it can hold values that nobody named: map one of its keys.
 - A mapping that cannot be understood, or a file outside the project root, stops the run before launch. Links are followed before that is checked. YAML is not read, because the standard library has no reader for it.
 
-An observed value is shown by `run`, `show`, and `compare`, and `runs --observed` finds runs by [a value or range](cli.md#runs-and-show). A name that looks like a secret, such as `env:API_KEY`, is refused; write `env!:API_KEY` to record it anyway. A masked argument is never recorded, and a value that a program reports is left out, before it leaves the program, when it contains one or is the same number. A program on Python before 3.10 reports nothing when the command has a masked argument. Other values derived from a masked argument cannot be recognized.
+`run`, `show`, and branch comparisons can display observed values. A two-ID
+comparison summarizes their names, and `runs --observed` finds runs by
+[a value or range](cli.md#runs-and-show). Check every source in `ocura-oss.toml`
+before running a command. Use `--no-observe` to skip the file entirely.
+Names that look like secrets are refused unless explicitly allowed with `!`
+after the source kind. A name check cannot establish that a value is safe.
+Masking replaces the selected argument in the record. The Python reader withholds
+reported values containing a masked token or its numeric equivalent. Other
+derivations may still be visible. Python before 3.10 reports nothing when an
+argument is masked.
 
 #### What each source shows
 
@@ -469,15 +478,30 @@ For these two sources only, Ocura OSS adds a temporary directory to `PYTHONPATH`
 
 #### Earlier releases
 
-The `observed` field is absent without a mapping, and 0.8 and 0.9 ignore it. They also drop it when they finish an attempt: **recover an unfinished attempt with this release**, because 0.8 or 0.9 would write an `abandoned` run without its observed values, and that run verifies.
+Only unfinished attempts with mappings carry `requires: ["observed-recovery"]`.
+Ocura OSS 0.9.0 can read a completed run and ignore its optional `observed` field.
+It refuses to recover a marked attempt, leaving that journal for a version that
+understands the mappings. Run `recover` with this build or another capable reader.
+Recovery preserves launch values already written to the journal. A Python value
+reported only at exit may be unavailable if the recorder stopped before saving
+the run. Earlier development builds wrote some unmarked mapped attempts. Use a
+capable reader for those too.
+
+Ocura OSS 0.8.0 ignores `requires` in its own schema 3 format. On a
+[shared schema 3 ledger](#ledgers-written-by-08) a command with a matching
+nonempty section therefore stops before reading its mapped values, creating a
+child pathway or launching. Pass `--no-observe` to keep working without mappings.
+Commands with no applicable mapping continue normally. Enabling mappings never
+requests an upgrade. Upgrade only after everyone using the ledger has moved off 0.8.
 
 ### Keeping sensitive values out of records
 
-Two options limit what a run stores. Both are stated in the record, so a reader can tell an omission from an absence:
+Choose these controls independently.
 
 | Option | Effect | Recorded as |
 | --- | --- | --- |
 | `run --no-capture`, or `capture=False` | No stdout or stderr is written to disk | `output_capture` is `none`, and the six log fields are null |
+| `run --no-observe`, or `observe=False` | The mapping file is skipped. No mapped values or Python reader are used | `observed` is absent, just as when no mapping applied |
 | `run --mask-arg POSITION`, or `masked_arguments=[...]` | The command token at that zero-based position is stored as `<masked>` in the attempt and the run record; the command still receives the real value | `masked_arguments` lists the masked positions |
 
 `output_capture` is `full` for an ordinary run. A command token that happens to equal `<masked>` is not listed in `masked_arguments`, so it is not mistaken for a masked one.

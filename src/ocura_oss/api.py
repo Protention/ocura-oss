@@ -57,6 +57,7 @@ def run(
     substitute: bool = False,
     context: bool = False,
     context_files: Iterable[os.PathLike[str] | str] = (),
+    observe: bool = True,
 ) -> RunExecution:
     """Run a trusted local command and record terminal evidence.
 
@@ -64,6 +65,7 @@ def run(
     failure is represented by the returned run's outcome and does not raise
     an exception. Invalid state or input raises :class:`StoreError`.
 
+    Pass ``observe=False`` to skip the project's ``ocura-oss.toml`` entirely.
     Pass ``capture=False`` to retain no stdout or stderr; the run then records
     that it has no logs. *masked_arguments* lists zero-based positions in
     *command* whose values are replaced by a placeholder in every record. The
@@ -151,6 +153,7 @@ def run(
             substitute=substitute,
             context=context,
             context_files=context_files,
+            observe_values=observe,
             create_pathway=create_child,
         )
     except StoreError as exc:

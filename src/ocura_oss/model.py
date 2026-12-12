@@ -19,7 +19,8 @@ from typing import Literal
 SCHEMA_VERSION = 4
 OLDEST_READABLE_SCHEMA = 3
 # Features a record may name under ``requires`` that this version understands.
-FEATURES: frozenset[str] = frozenset()
+OBSERVED_RECOVERY = "observed-recovery"
+FEATURES = frozenset({OBSERVED_RECOVERY})
 CHECKSUM_ALGORITHM = "sha256"
 TERMINAL_KIND = "terminal"
 MASKED_ARGUMENT = "<masked>"
@@ -895,6 +896,9 @@ def attempt_to_payload(attempt: Attempt) -> dict:
         "stderr_log": attempt.stderr_log,
         **_context_entry(attempt.context),
         **_observed_entry(attempt.observed),
+        # A reader that ignores observations can inspect a final run, but it
+        # would silently discard the values when closing an abandoned attempt.
+        **({"requires": [OBSERVED_RECOVERY]} if attempt.observed is not None else {}),
     }
 
 

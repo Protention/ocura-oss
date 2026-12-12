@@ -22,7 +22,7 @@ from pathlib import Path
 
 from ocura_oss import _startup, model
 from ocura_oss.errors import classify_os_error
-from ocura_oss.store import StoreError
+from ocura_oss.store import Store, StoreError
 
 FILE_NAME = "ocura-oss.toml"
 _SOURCE = re.compile(r"(arg|flag|file|env|var|argparse)(!?):(.+)", re.DOTALL)
@@ -74,12 +74,13 @@ class Launch:
         return observed
 
 
-def capture(root: Path, command: Sequence[str], masked: Sequence[int]) -> Reading | None:
+def capture(store: Store, command: Sequence[str], masked: Sequence[int]) -> Reading | None:
     """Read the mapped values for *command*, or return None when no section names it.
 
     A mapping that cannot be understood, and a mapped file or key that does not exist,
     raise StoreError before anything is launched.
     """
+    root = store.root
     path = root / FILE_NAME
     try:
         data = path.read_bytes()
@@ -95,6 +96,16 @@ def capture(root: Path, command: Sequence[str], masked: Sequence[int]) -> Readin
     entries = sections[name]
     if not isinstance(entries, dict):
         raise _invalid(f"[{name}] must be a table")
+    if not entries:
+        return None
+    # Version 0.8 does not honor "requires" in a shared schema 3 ledger.
+    # Refuse before reading mapped values, creating a branch or starting work.
+    if store.older_format() == 3:
+        raise StoreError(
+            f"{FILE_NAME} maps values for {name}, but Ocura OSS 0.8 recovery would drop"
+            " them in this schema 3 ledger. Use --no-observe (Python: observe=False)"
+            " to run without mappings, or use a schema 4 ledger."
+        )
     files: dict[str, object] = {}
     observed = {}
     pending = {}

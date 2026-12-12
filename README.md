@@ -1,7 +1,7 @@
 # Ocura OSS
 
 Keep the original error after you fix a failing command. Ocura OSS records
-runs in your project so you can compare two attempts, see which inputs changed,
+runs in your project so you can compare two attempts, see which recorded inputs changed,
 and reopen the verified output without running the command again.
 
 Use it from the terminal, Python, or a coding agent. Python 3.11 or later is
@@ -81,7 +81,9 @@ has a known size of zero.
 
 **Before recording your own work**, check what your command and any
 `ocura-oss.toml` mappings can expose. Arguments, labels, reasons, mapped values
-and logs can contain secrets. New ledgers include `.ocura-oss/.gitignore`.
+and logs can contain secrets. Use `run --no-observe` to skip the mapping file
+and `run --no-capture` to skip output logs. You can combine the two options.
+New ledgers include `.ocura-oss/.gitignore`.
 Ignore `.ocura-oss/` yourself for older ledgers and review already tracked files.
 
 ## Choose the comparison
@@ -268,6 +270,14 @@ Records retain command arguments, parameter labels, reasons, and output. Keep se
 out of these fields; `run --mask-arg` and `run --no-capture` cover a command token or
 output that cannot be avoided. SHA-256 checksums detect local inconsistencies; they do not
 authenticate authorship or prevent a writer from replacing records and checksums.
+
+## Existing projects
+
+The [changelog](https://github.com/Protention/ocura-oss/blob/main/CHANGELOG.md)
+lists release changes. A [ledger shared with 0.8](https://github.com/Protention/ocura-oss/blob/main/docs/state-and-verification.md#ledgers-written-by-08)
+stays in schema 3 by default. Use `--no-observe` for commands with a matching
+mapping until the project can move to schema 4. Read the
+[migration guide](https://github.com/Protention/ocura-oss/blob/main/docs/naming-migration.md) for 0.7 and earlier.
 
 ## Project status
 

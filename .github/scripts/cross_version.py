@@ -13,6 +13,9 @@ import sys
 import tempfile
 import venv
 from pathlib import Path
+from unittest.mock import patch
+
+from ocura_oss import Store, run
 
 ENVIRONMENT = {
     key: value
@@ -29,6 +32,19 @@ def schemas(root: Path) -> set[int]:
         for path in records
         if path.name != "settings.json"
     }
+
+
+def interrupt_recording(root: Path, command: list[str]) -> Path:
+    """Leave the real journal and logs after launch, just before saving the run."""
+    with patch.object(Store, "_save_run", side_effect=KeyboardInterrupt):
+        try:
+            run(command, root=root)
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("recording was not interrupted")
+    (attempt,) = (root / ".ocura-oss" / "attempts").glob("*.json")
+    return attempt
 
 
 def main(release: str) -> None:
@@ -78,7 +94,7 @@ def main(release: str) -> None:
 
         # This version records into the earlier release's ledger and leaves it readable there.
         runs.append(record(new, runs[-1], "2"))
-        text(new, "note", runs[0]["run_id"], "kept")  # The release ignores notes.
+        text(new, "note", runs[0]["run_id"], "kept")
         check(new, runs)
         assert schemas(root) == written, schemas(root)
         assert (root / ".ocura-oss" / "index.sqlite").is_file()
@@ -87,13 +103,62 @@ def main(release: str) -> None:
         (work / "manifest").write_text(text(old, "manifest"), encoding="utf-8")
         check(new, runs)
         text(new, "verify", "--against", str(work / "manifest"))
+        pair = result(new, "compare", runs[0]["run_id"], runs[2]["run_id"])
+        assert pair["output"]["stdout"]["changed"] is True, pair
+        assert pair["relationship"] == "no_direct_branch", pair
+
+        (root / "train.py").write_text("print(4)\n", encoding="utf-8")
+        (root / "ocura-oss.toml").write_text(
+            '["train.py"]\nbatch = "arg:--batch"\n', encoding="utf-8"
+        )
+        command = [sys.executable, "train.py", "--batch", "8"]
+        if written == {3}:
+            refused = subprocess.run(
+                [*new, "run", "--json-errors", "--", *command],
+                cwd=root,
+                env=ENVIRONMENT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            assert refused.returncode == 2 and "--no-observe" in refused.stderr, refused
+            assert json.loads(refused.stdout)["error"]["execution"] == "not_started"
+        runs.append(result(new, "run", "--no-observe", "--", *command))
+        assert "observed" not in runs[-1] and schemas(root) == written
+        check(old, runs)
 
         # Upgrading keeps every run and its ID, and leaves all records in one schema.
         text(new, "settings", "upgrade=overwrite")
-        runs.append(record(new, runs[-1], "4"))
+        runs.append(record(new, runs[-1], "5"))
         check(new, runs)
         assert len(schemas(root)) == 1, schemas(root)
         assert result(new, "show", runs[0]["run_id"])["note"]["text"] == "kept"
+
+        # An older reader must not turn a mapped attempt into a run without its values.
+        attempt = interrupt_recording(root, command)
+        journal = attempt.read_bytes()
+        recovery = subprocess.run(
+            [*old, "recover"],
+            cwd=root,
+            env=ENVIRONMENT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert recovery.returncode == 2, recovery
+        if written == {4}:
+            assert "observed-recovery" in recovery.stderr, recovery
+        assert attempt.read_bytes() == journal
+        assert not (root / ".ocura-oss" / "runs" / attempt.name).exists()
+        result(new, "recover")
+        saved = result(new, "show", attempt.stem)["run"]
+        assert saved["outcome"] == "abandoned" and saved["observed"]["batch"]["value"] == "8"
+        assert text(new, "logs", attempt.stem).strip() == "4"
+        assert result(new, "verify")["status"] == "ok"
+        if written == {4}:
+            assert result(old, "verify")["status"] == "ok"
+            assert result(old, "show", attempt.stem)["run"]["outcome"] == "abandoned"
+            assert result(new, "show", attempt.stem)["run"] == saved
     print(f"ledger shared with ocura-oss {release}: passed")
 
 

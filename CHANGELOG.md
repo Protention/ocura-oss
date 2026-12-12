@@ -24,8 +24,11 @@ This file records user-visible changes to Ocura OSS.
   (`env:`). Each run of that script records what was there at launch, apart from its
   labels; `run` and `show` print it, and `compare` reports changes and any label that
   contradicts one. Nothing is read without the file. The record gains an optional
-  `observed` field that 0.8 and 0.9 ignore; recover an unfinished attempt with this
-  release, because they drop it.
+  `observed` field that 0.9 ignores on completed runs.
+- Skip project mappings with `run --no-observe` or Python `run(..., observe=False)`.
+  This works independently of output capture. Require a reader that preserves
+  observations to recover mapped attempts. A schema 3 ledger shared with 0.8
+  still supports unmapped runs and `--no-observe`. Mapped runs require schema 4.
 - Observe the values a Python program held: a module variable (`var:`), or what
   `argparse` returned (`argparse:`). The program reports them as it exits, and only
   the process that was launched is believed. Its scripts need no changes, and its

@@ -67,6 +67,7 @@ def run_command(
     substitute: bool = False,
     context: bool = False,
     context_files: Iterable[os.PathLike[str] | str] = (),
+    observe_values: bool = True,
     create_pathway: Callable[[], model.Pathway] | None = None,
     now: Callable[[], datetime.datetime] | None = None,
     monotonic: Callable[[], float] | None = None,
@@ -76,7 +77,8 @@ def run_command(
     The command runs with shell=False, cwd set to the project root, and the
     caller's inherited environment. No environment keys or values are
     serialized into records, except variables the project maps in
-    ``ocura-oss.toml``, as :mod:`ocura_oss.observe` describes.
+    ``ocura-oss.toml``, as :mod:`ocura_oss.observe` describes. Pass
+    ``observe_values=False`` to skip that file and all its mappings.
 
     When ``mirror`` is true the command's stdout/stderr are echoed to the
     terminal. When ``capture`` is false no output is retained and the run
@@ -113,6 +115,8 @@ def run_command(
         _validate_compression_min_bytes(compression_min_bytes)
         if not isinstance(compress, bool):
             raise StoreError("compress must be a boolean", code="invalid_input")
+        if not isinstance(observe_values, bool):
+            raise StoreError("observe must be a boolean", code="invalid_input")
         if isinstance(argv, (str, bytes)):
             raise StoreError(
                 "command must be a sequence of argument tokens, not a string", code="invalid_input"
@@ -135,7 +139,7 @@ def run_command(
         except model.ValidationError as exc:
             raise StoreError(str(exc), code="invalid_input") from exc
         run_context = capture_context(store.root, environment=context, files=context_files)
-        reading = observe.capture(store.root, tokens, masked)
+        reading = observe.capture(store, tokens, masked) if observe_values else None
         if create_pathway is not None:
             pathway = create_pathway()
             ids["pathway_id"] = pathway.id

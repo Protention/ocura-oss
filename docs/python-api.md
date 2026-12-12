@@ -148,6 +148,7 @@ run(
     substitute: bool = False,
     context: bool = False,
     context_files: Iterable[os.PathLike[str] | str] = (),
+    observe: bool = True,
 ) -> RunExecution
 ```
 
@@ -171,6 +172,7 @@ Run one trusted local command and record terminal evidence.
 | `substitute` | boolean | `False` | Replace `{KEY}` in command tokens with the value the run records for that key |
 | `context` | boolean | `False` | Record the platform and the git revision and dirty state at launch |
 | `context_files` | iterable of paths | `()` | Files whose size and SHA-256 are recorded at launch; relative paths are resolved against the project root |
+| `observe` | boolean | `True` | Apply project mappings in a schema 4 ledger. `False` skips `ocura-oss.toml` entirely, independently of `capture` |
 
 #### Returns
 
@@ -187,6 +189,10 @@ Run one trusted local command and record terminal evidence.
 
 A `StoreError` for invalid parameter data or an operating-system failure is also a
 `ValidationError` or `OSError`, the type `run()` raised for it before.
+
+If a mapping applies on a schema 3 ledger, `run` raises `StoreError` before
+creating a child or launching the workload. Use `observe=False` to keep working
+with an older reader. See [recovery across releases](state-and-verification.md#earlier-releases).
 
 Child command failures and launch failures are returned as run record outcomes rather than raised as exceptions.
 

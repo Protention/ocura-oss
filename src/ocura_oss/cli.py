@@ -239,9 +239,14 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         help="print one result as JSON; command output is retained in logs without streaming",
     )
     run_parser.add_argument(
+        "--no-observe",
+        action="store_true",
+        help="skip ocura-oss.toml and its mapped values for this run",
+    )
+    run_parser.add_argument(
         "--no-capture",
         action="store_true",
-        help="retain no stdout or stderr; the record states that output was not captured",
+        help="retain no stdout or stderr (project mappings still apply unless --no-observe)",
     )
     run_parser.add_argument(
         "--compress",
@@ -948,6 +953,7 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
             parameters=declared,
             mirror=mirror,
             capture=not args.no_capture,
+            observe=not args.no_observe,
             # None leaves the choice to the project's `compress` setting.
             compress=(args.compress_min_bytes is not None or None)
             if args.compress is None
