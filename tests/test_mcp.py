@@ -88,6 +88,24 @@ class McpServerTests(unittest.TestCase):
         text, failed = self.call("logs", run=self.record.id, tail=0)
         self.assertEqual((json.loads(text)["error"]["code"], failed), ("invalid_input", True))
 
+    def test_runs_flags_mixed_readings_without_returning_values_or_sources(self):
+        (self.root / "task.py").write_text("pass", "utf-8")
+        for value, source in (("false", "a"), ('"false"', "b")):
+            (self.root / "PRIVATE.toml").write_text(f"{source} = {value}", "utf-8")
+            (self.root / "ocura-oss.toml").write_text(
+                f'["task.py"]\nfeature = "file:PRIVATE.toml:{source}"', "utf-8"
+            )
+            run([sys.executable, "task.py"], root=self.root, observe=True)
+        text, failed = self.call("runs", observed=["feature=false"])
+        self.assertFalse(failed)
+        self.assertNotIn("PRIVATE", text)
+        self.assertNotIn('"false"', text)
+        page = json.loads(text)
+        self.assertEqual(page["mixed_sources"], ["feature"])
+        self.assertEqual(page["mixed_types"], ["feature"])
+        self.assertEqual(page["unmapped"], 1)
+        self.assertEqual(page, Store(self.root).list_runs(observed=["feature=false"]).to_dict())
+
     def test_compare_accepts_two_run_ids_and_matches_the_python_summary(self):
         other = run([sys.executable, "-c", "print('private')"], root=self.root)
         ids = [other.record.id, self.record.id]

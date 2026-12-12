@@ -402,7 +402,7 @@ class FileDigest:
 
 @dataclass(frozen=True)
 class Observed:
-    """One value a project mapped, as it was when a command launched.
+    """One value read at launch or reported by the Python program at exit.
 
     ``source`` is the mapping, such as ``arg:--batch``. ``value`` is ``None`` when it
     could not be observed, and ``reason`` then says why. ``type`` is the value's Python
@@ -1327,8 +1327,18 @@ class ObservedDelta:
                 for side in (sides["source"], sides["child"])
             )
             parts.append(f"unknown {key} ({before} -> {after})")
-        parts += [f"unchanged {k}={_shown(v)}" for k, v in sorted(self.unchanged.items())]
-        parts += [f"{key} was read from a different source" for key in self.remapped]
+        remapped = set(self.remapped)
+        for key, reading in sorted(self.unchanged.items()):
+            entry = f"{key}={_shown(reading)}"
+            if key in remapped:
+                parts.append(f"{entry} (same value, different source)")
+            else:
+                parts.append(f"unchanged {entry}")
+        parts += [
+            f"{key} was read from a different source"
+            for key in self.remapped
+            if key not in self.unchanged
+        ]
         return "; ".join(parts) if parts else "(none)"
 
 

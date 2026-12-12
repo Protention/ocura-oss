@@ -45,6 +45,11 @@ a valid section can still accompany a successful command. Check
 `observation_counts.unavailable` before relying on the result. The digest
 covers neither the workload nor its inputs.
 
+When using `runs --observed` or the MCP `runs` tool, check the optional
+[`mixed_sources` and `mixed_types` lists](cli.md#runs-and-show) before grouping
+matches. They cover one page. If you need to pool pages, compare each
+reading's `source` and `type` in `show` or use `runs --all` from the CLI.
+
 Treat `show`, `logs` and branch comparisons as potential disclosures to the
 caller, including through MCP. `--archive` still permits reads. If an agent
 only needs a comparison, consider sharing the reviewed two-ID summary

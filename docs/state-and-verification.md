@@ -118,7 +118,8 @@ written by a later version is not used, and the command scans the records as it 
 in a small ledger. The same happens under `--archive`, on a read-only project, and
 when Python was built without SQLite.
 
-`ocura-oss settings index=off` stops a project from keeping or using one. The file's
+`ocura-oss settings index=off` stops index creation and use. An existing
+index can still contain observed values after this change. The file's
 layout can change between releases, so read the ledger through the commands or the
 Python API. Keep the file out of version control and out of copies you sign or
 compare; earlier releases ignore it.
@@ -170,7 +171,7 @@ A run recorded without capture has an empty `streams`. An unfinished attempt nam
 From schema 4 on, a record changes in one of three ways:
 
 - **An optional field is added.** A reader ignores payload fields it does not recognize, so the record stays readable by earlier releases. The field must be safe to ignore. A new stream is such a field: `verify` checks any entry under `streams` that has `bytes` and `sha256`, and counts its file as the record's own.
-- **The record lists what it needs.** A record that an earlier release would reject or misread carries a `requires` array in its payload naming each capability a reader must have. That includes a value outside the documented set, such as a new outcome or branch point kind. No record written by this release has one.
+- **The record lists what it needs.** A record that an earlier release would reject or misread carries a `requires` array in its payload naming each capability a reader must have. Unfinished attempts with mappings require [`observed-recovery`](#earlier-releases).
 - **The schema version increases.** This is for a change that neither of the first two can express, such as a removed or renamed field. A record with a later schema is reported as newer, not damaged, whatever its envelope holds; a later schema that computes the checksum differently names a different algorithm.
 
 A new kind of fact goes in its own record kind and directory, as notes do; earlier releases do not look inside directories they do not know. Every file a record refers to is named under `streams` in its payload.
@@ -228,7 +229,9 @@ The next `run`, `branch`, or `recover` then rewrites each schema 3 record in sch
 | Has not been upgraded, whichever version recorded into it | Works as before |
 | Has been upgraded, or an upgrade has started | Every command stops with `unsupported schema version 4`, or `verify` reports the converted records as unsupported |
 
-A record that needs schema 4 cannot be written into a schema 3 ledger. No feature in this release needs one; a later feature that does will ask for the upgrade first.
+[Project observations](#earlier-releases) require schema 4. On a shared
+schema 3 ledger, omit `--observe` to record ordinary runs. An observation
+request by itself never upgrades the ledger.
 
 ### Compressed-storage extension
 

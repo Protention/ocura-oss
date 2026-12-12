@@ -149,7 +149,8 @@ class RunPage:
     need a newer version of the package to read. Of runs which no known value
     ruled out, ``unmapped`` counts those lacking a requested mapping, and
     ``unobserved`` those with all mappings but at least one value missing.
-    These two counts cover the full query on each page.
+    These two counts cover the full query. ``mixed_sources`` and ``mixed_types``
+    name filtered keys whose mapping or recorded type varies on this page.
     """
 
     runs: tuple[ListedRun, ...]
@@ -158,9 +159,11 @@ class RunPage:
     newer_runs: int = 0
     unobserved: int = 0
     unmapped: int = 0
+    mixed_sources: tuple[str, ...] = ()
+    mixed_types: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
-        return {
+        page: dict[str, object] = {
             "runs": [item.to_dict() for item in self.runs],
             "next_after": self.next_after,
             "unfinished_attempts": self.unfinished_attempts,
@@ -169,6 +172,11 @@ class RunPage:
             "unmapped": self.unmapped,
             "verification": {"scope": "records", "logs_checked": 0},
         }
+        if self.mixed_sources:
+            page["mixed_sources"] = list(self.mixed_sources)
+        if self.mixed_types:
+            page["mixed_types"] = list(self.mixed_types)
+        return page
 
 
 @dataclass(frozen=True)
@@ -836,6 +844,10 @@ class Store:
         more = len(selected) > len(shown)
         validated: dict[str, object] = {}
         runs = []
+        keys = {item.key for item in filters}
+        first: dict[str, model.Observed] = {}
+        mixed_sources: set[str] = set()
+        mixed_types: set[str] = set()
         # A branch point that needs a newer version cannot be placed in the order,
         # so the first page counts it.
         newer = 0 if after else unplaced
@@ -851,6 +863,15 @@ class Store:
                 if found is not None:
                     found.discard()  # It disagrees with the record, so scan instead.
                 raise _StaleIndex
+            # Use only checked matches on this page. The index holds just the values.
+            if keys and record.observed:
+                for key in keys:
+                    reading = record.observed[key]
+                    previous = first.setdefault(key, reading)
+                    if reading.source != previous.source:
+                        mixed_sources.add(key)
+                    if reading.type != previous.type:
+                        mixed_types.add(key)
             note = self._shown_note(record.id)
             summary = model.run_summary_from_run(record)
             runs.append(ListedRun(point.id, summary, () if note is None else note.tags))
@@ -861,6 +882,8 @@ class Store:
             newer_runs=newer,
             unobserved=unobserved,
             unmapped=unmapped,
+            mixed_sources=tuple(sorted(mixed_sources)),
+            mixed_types=tuple(sorted(mixed_types)),
         )
 
     def _observed_runs(

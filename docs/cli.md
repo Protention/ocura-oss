@@ -522,6 +522,22 @@ on each page. A known mismatch or another filter excludes a run from both.
 - `unobserved` counts runs with all requested mappings but at least one missing
   reading, such as a mapped option that the command omitted.
 
+**Check what a match means.** A search for `batch=8` can find one run where
+the parser returned 8 and another where the program set a variable to 8.
+Likewise, `feature=false` can match both a TOML boolean and the string
+`"false"`. The text listing flags these differences. JSON adds the following
+lists only when they have entries.
+
+- `mixed_sources` names filtered keys with different recorded mappings.
+- `mixed_types` names filtered keys with different recorded types, including
+  a mix of typed values and values with no type recorded.
+
+These lists cover **only the runs on this page**. Use `--all` without
+`--after` to check across all returned matches. Two pages can each have
+consistent readings but differ from one another. Inspect the records privately
+with `show ID --json` and keep distinct keys such as `requested_batch` and
+`applied_batch` when the readings serve different purposes.
+
 JSON contains `runs` (the run summaries used by `compare`, plus `branch_point_id` and
 the run's `tags`),
 `next_after` (the last returned branch point ID when more matches exist, otherwise
@@ -756,6 +772,10 @@ or `state` field.
 | `observed` | Lists of names grouped by `changed`, `unchanged`, `unknown`, `remapped`, `left_mismatch` and `right_mismatch`. A mismatch means a label disagrees with that run's observation. Null when neither run has a mapping |
 | `context` | `left_recorded`, `right_recorded`, `both_dirty` and two lists of fact names. When both runs recorded context, `changed` names differing facts present on both sides and `unknown` names facts present on only one side. File names are grouped as `files` in each list |
 | `output` | Verified stream comparisons as described below |
+
+A key in both `unchanged` and `remapped` has the same recorded value from
+different sources. The text view says `batch (same value, different source)`
+for a key named `batch`. Check both lists before treating readings as equivalent.
 
 This view leaves out label and observation values, file paths, branch reasons,
 notes and log contents. Names and IDs are still visible. Use `show RUN_ID --json`

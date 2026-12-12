@@ -163,6 +163,32 @@ class CompareRunsTests(unittest.TestCase):
         )
         self.assertNotIn("PRIVATE-log", self.invoke(*ids, "--command"))
 
+    def test_same_value_from_different_sources_is_qualified_without_disclosing_it(self):
+        (self.root / "task.py").write_text("pass", "utf-8")
+        mapping = self.root / "ocura-oss.toml"
+        ids = []
+        for name, size in (("before", "2"), ("after", "4")):
+            mapping.write_text(
+                f'["task.py"]\nbatch = "arg:--{name}"\nsize = "arg:--{name}-size"\n'
+                'seed = "arg:--seed"',
+                "utf-8",
+            )
+            args = [f"--{name}", "PRIVATE", f"--{name}-size", size, "--seed", "1"]
+            attempt = run([sys.executable, "task.py", *args], root=self.root, observe=True)
+            ids.append(attempt.record.id)
+        text = self.invoke(*ids)
+        self.assertIn("batch (same value, different source)", text)
+        self.assertEqual(text.count("batch"), 1)
+        self.assertIn("unchanged seed", text)
+        self.assertIn("changed size", text)
+        self.assertIn("remapped size", text)
+        raw = self.invoke("--json", *ids)
+        self.assertNotIn("PRIVATE", text + raw)
+        self.assertNotIn("--before", text + raw)
+        observed = json.loads(raw)["observed"]
+        self.assertEqual(observed["unchanged"], ["batch", "seed"])
+        self.assertEqual(observed["remapped"], ["batch", "size"])
+
     def test_a_new_mapping_is_unknown_against_an_existing_run_in_either_order(self):
         (self.root / "task.py").write_text("pass", "utf-8")
         command = [sys.executable, "task.py", "--batch", "8"]

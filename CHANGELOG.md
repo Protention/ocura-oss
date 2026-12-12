@@ -14,6 +14,9 @@ This file records user-visible changes to Ocura OSS.
 - Treat a newly mapped key as unknown against an older run that lacks it.
 - In `runs --observed`, distinguish runs with no mapping for a requested key
   (`unmapped`) from runs with a mapping and a missing value (`unobserved`).
+- Flag filtered keys with different mappings or recorded types on a results
+  page (`mixed_sources` and `mixed_types`). When a value stays the same across
+  a mapping change, `compare` now explains both together in its text output.
 - Keep new ledgers out of ordinary Git adds. `init` and `demo` write a local
   `.ocura-oss/.gitignore` without changing project files or existing ledgers.
 - Have `compare` report whether the recorded commands differ and how the recorded

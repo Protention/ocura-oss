@@ -332,8 +332,8 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="KEY=VALUE",
-        help="only runs whose observed value matches: KEY=8, KEY=32,64,"
-        " KEY=1e-5..3e-4, or KEY=3e-4~5%%; repeat for several",
+        help="match a value (KEY=8, KEY=32,64, KEY=1e-5..3e-4, or KEY=3e-4~5%%)."
+        " Repeat for several. Results flag mixed sources or types on this page",
     )
     runs_parser.add_argument(
         "--after", metavar="ID", help="continue after this branch point: a page's next_after"
@@ -1171,6 +1171,9 @@ def _runs(args: argparse.Namespace) -> int:
             print(f"runs not observed: {page.unobserved} (a filtered value was not observed)")
         if page.unmapped:
             print(f"runs missing a mapping: {page.unmapped} (a filter key was not mapped)")
+        for kind, names in (("sources", page.mixed_sources), ("recorded types", page.mixed_types)):
+            if names:
+                print(f"different {kind} on this page: " + _one_line(", ".join(names)))
         print("verification: records checked; logs not checked")
     return EXIT_OK
 
@@ -1348,14 +1351,16 @@ def _print_output(output: Mapping[str, model.StreamDelta]) -> None:
 
 def _print_pair(pair: model.RunComparison, *, include_command: bool) -> None:
     def keys(groups: Mapping[str, tuple[str, ...]]) -> str:
-        return (
-            "; ".join(
-                f"{group.replace('_', ' ')} {', '.join(names)}"
-                for group, names in groups.items()
-                if names
-            )
-            or "(none)"
-        )
+        same = set(groups.get("remapped", ())).intersection(groups["unchanged"])
+        parts = []
+        for group, names in groups.items():
+            if same and group in ("unchanged", "remapped"):
+                names = tuple(name for name in names if name not in same)
+            if names:
+                parts.append(f"{group.replace('_', ' ')} {', '.join(names)}")
+            if same and group == "remapped":
+                parts.append(f"{', '.join(sorted(same))} (same value, different source)")
+        return _one_line("; ".join(parts)) or "(none)"
 
     relation = {
         "same_pathway": "same pathway",

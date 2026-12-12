@@ -126,11 +126,9 @@ Repeating `run --from` creates another branch.
 
 ## Record what changed
 
-**Parameters are recorded labels.** Set actual inputs in your command as well:
-`--param batch=4 -- python train.py --batch 4`. A run on a branch records the
-branch's parameters without repeating them, and can add or replace labels with its
-own `--param`. To declare a value once, add `--substitute` and write `"{batch}"` in
-the command.
+**A label records intent.** Runs inherit branch labels. `--param batch=4`
+adds or replaces a label. Pass `--batch 4` too, or use `--substitute`
+with `--batch "{batch}"` as above.
 
 **Project values are opt-in.** Review the sources in `ocura-oss.toml` before
 running `ocura-oss run --observe -- python train.py`. This requires a matching
@@ -139,43 +137,37 @@ counts. `show` and connected MCP clients can read the values.
 
 ```toml
 ["train.py"]
-batch = "arg:--batch"
+batch_arg = "arg:--batch"
+requested_batch = "argparse:batch"
+applied_batch = "var:applied_batch"
 lr = "file:config.toml:train.lr"
 seed = "env:SEED"
-dropout = "var:settings.DROPOUT"
-epochs = "argparse:epochs"
 ```
 
-`var:` and `argparse:` are reported by a Python program as it ends: a variable's last
-value, and what `argparse` returned. `compare` reports how the observed values differ and any label that contradicts one.
-Your scripts need no changes, import nothing, and never read this file. See [observed values](state-and-verification.md#observed-values).
+If you omit `--batch`, `batch_arg` is unavailable. The parser can still return
+its default of 8 and the script can cap `applied_batch` at 4. `var:` reads a
+module variable at Python exit. The script needs no Ocura OSS import.
+`runs --observed` flags different sources or types for a filtered key on the
+same page. See [observed values](state-and-verification.md#observed-values).
 
-**What a run ran against is recorded on request.** `--context` records the operating
-system, the git revision, and whether the work tree had uncommitted changes.
-`--context-file PATH` records a file's size and SHA-256, for example a lock file:
+**Launch context is optional.** `--context` records the OS, Git revision and
+whether there are uncommitted changes. `--context-file` saves a size and SHA-256.
 
 ```console
 ocura-oss run --context --context-file requirements.lock -- python train.py
 ```
 
-`show <run-id> --json` returns both under the run's `context`. Apart from
-values you map, nothing about the surroundings is recorded without these options,
-and they describe the launch without snapshotting files or installed packages. See [launch context](state-and-verification.md#optional-launch-context).
+`show RUN_ID --json` includes this [context](state-and-verification.md#optional-launch-context).
+You keep the files and installed packages yourself.
 
-Omit `--json` for terminal output. By default, `run` streams the command's output
-while retaining stdout and stderr logs; `--json` or `--quiet` keeps that output in
-the logs without streaming. Output appears as the command writes it. Python holds
-`print()` output back when it is not writing to a terminal, so run it as `python -u`
-or set `PYTHONUNBUFFERED=1` to see it live. A first Ctrl+C, or a `SIGTERM` sent to
-`ocura-oss run`, stops the command and records an interrupted attempt; a second
-Ctrl+C exits immediately and leaves the attempt for `ocura-oss recover` to close.
+**Output streams by default.** `--json` and `--quiet` suppress streaming
+but keep logs. Use `python -u` for live Python output. Ctrl+C or SIGTERM
+records an interruption. A second Ctrl+C leaves the attempt for
+`ocura-oss recover`.
 
-Logs stay raw unless you ask for lossless gzip storage: `run --compress` stores
-that run's logs of at least 1 MiB as gzip when this saves at least 10%,
-`ocura-oss settings compress=on` does so for every run in the project, and
-`compress --dry-run` previews a pass over older logs; `decompress` restores raw
-files. `ocura-oss logs <run-id>` prints the verified original bytes either way,
-and `--info` shows sizes, the storage path, and a readable fingerprint. See [log compression](autocompression.md).
+For large logs, `run --compress` enables [lossless gzip storage](autocompression.md).
+Logs of at least 1 MiB are compressed when this saves at least 10%.
+`ocura-oss logs RUN_ID` verifies the original bytes with either storage format.
 
 ## When to use something else
 
@@ -301,7 +293,8 @@ environment's permissions. Use trusted, owner-authorized workloads. For generate
 or otherwise untrusted commands, provide isolation and permissions through your
 execution environment; Ocura OSS itself does not sandbox or restrict them.
 
-Keep `.ocura-oss/` private. SHA-256 checksums detect local inconsistencies.
+Keep `.ocura-oss/` private. Its optional SQLite index can cache observed values.
+SHA-256 checksums detect local inconsistencies in records and logs.
 Anyone with write access can replace both records and checksums.
 
 ## Existing projects

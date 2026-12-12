@@ -854,7 +854,15 @@ missing a requested mapping. `unobserved: int` counts runs with all the mappings
 but at least one missing value. Other filters and known mismatches exclude
 runs from both counts. `observed` takes the filters
 that [`runs --observed`](cli.md#runs-and-show) does, such as `"lr=1e-5..3e-4"`, and
-a malformed one raises `StoreError` with code `invalid_input`. Each `ListedRun` holds `branch_point_id: str`,
+a malformed one raises `StoreError` with code `invalid_input`.
+
+`RunPage.mixed_sources` and `RunPage.mixed_types` are sorted tuples of
+filtered keys whose mappings or recorded types differ among **returned runs
+on this page**. A typed and an untyped reading count as different here.
+`to_dict()` omits each empty tuple and converts nonempty tuples to lists.
+Use `limit=None` without a cursor to check all returned matches together.
+
+Each `ListedRun` holds `branch_point_id: str`,
 `run: RunSummary`, and the run's `tags: tuple[str, ...]`. `RunInspection` contains
 `record: RunRecord`, `pathway: Pathway`, `branch_point: BranchPoint | None`,
 `children: tuple[Pathway, ...]`, and `note: Note | None`. These result

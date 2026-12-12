@@ -751,6 +751,7 @@ class ComparisonTests(ObserveTestCase):
         )
         delta = ocura_oss.compare(point, root=self.root).children[0].observed
         self.assertEqual(delta.remapped, ("batch",))
+        self.assertEqual(delta.phrase(), "batch=2 (same value, different source)")
 
     def test_the_cli_shows_observed_values(self):
         self.map('batch = "arg:--batch"', 'lr = "env:OBSERVE_GONE"')
@@ -803,6 +804,52 @@ class ComparisonTests(ObserveTestCase):
         self.assertEqual(code, 0)
         self.assertIn("runs not observed: 1", out.getvalue())
         self.assertIn("runs missing a mapping: 3", out.getvalue())
+
+    def test_only_filtered_keys_on_the_returned_page_report_source_and_type_differences(self):
+        path = self.root / "PRIVATE.toml"
+        feature = 'feature = "file:PRIVATE.toml:enabled"'
+        path.write_text("enabled = false", "utf-8")
+        self.map(feature, 'batch = "arg:--size"', 'also = "arg:--size"')
+        a = self.run_train("--size", "128", capture=False)
+        b = self.run_train("--size", "128", capture=False)
+        path.write_text('enabled = "false"\nsize = 128', "utf-8")
+        self.map(feature, 'batch = "arg:-b"', 'also = "file:PRIVATE.toml:size"')
+        c = self.run_train("-b", "128", capture=False)
+        filters = ["feature=false", "batch=128", "also=128", "batch=128"]
+        store = Store(self.root)
+        store.annotate(a.id, add=["early"])
+        store.annotate(b.id, add=["early"])
+        page = store.list_runs(observed=filters)
+        self.assertEqual([entry.run.id for entry in page.runs], [a.id, b.id, c.id])
+        self.assertEqual(page.mixed_sources, ("also", "batch"))
+        self.assertEqual(page.mixed_types, ("also", "feature"))  # Untyped to int, bool to str.
+        self.assertEqual(page.to_dict()["mixed_sources"], ["also", "batch"])
+        self.assertEqual(page.to_dict()["mixed_types"], ["also", "feature"])
+        self.assertNotIn("PRIVATE", json.dumps(page.to_dict()))
+        self.assertEqual(store.list_runs(observed=["feature=false"]).mixed_sources, ())
+        self.assertEqual(store.list_runs(observed=["batch=128"]).mixed_types, ())
+        first = store.list_runs(observed=filters, limit=2)
+        self.assertIsNotNone(first.next_after)
+        for homogeneous in (
+            first,
+            store.list_runs(observed=filters, after=first.next_after),
+            store.list_runs(observed=filters, tag="early"),
+            store.list_runs(observed=["batch=0"]),
+            store.list_runs(),
+        ):
+            self.assertNotIn("mixed_sources", homogeneous.to_dict())
+            self.assertNotIn("mixed_types", homogeneous.to_dict())
+        self.assertEqual(Store(self.root, archive=True).list_runs(observed=filters), page)
+        with mock.patch.dict(os.environ, {"OCURA_OSS_INDEX": "off"}):
+            self.assertEqual(Store(self.root).list_runs(observed=filters), page)
+        args = ["runs", "--root", str(self.root), "--all"]
+        for item in filters:
+            args += ["--observed", item]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(args), 0)
+        self.assertIn("different sources on this page: also, batch", out.getvalue())
+        self.assertIn("different recorded types on this page: also, feature", out.getvalue())
+        self.assertNotIn("PRIVATE", out.getvalue())
 
     def test_observed_filters_take_ranges_shares_and_float_precision(self):
         for text, value, expected in (
