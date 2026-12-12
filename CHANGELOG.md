@@ -31,6 +31,8 @@ This file records user-visible changes to Ocura OSS.
   index. Existing permissions are preserved. See [platform limits](SECURITY.md#check-access-and-retention).
 - Omit command arguments, labels and observed values from the default Python
   display of a run. Saved details remain accessible through its fields.
+- Accept options anywhere among a command's other arguments, as in
+  `compare RUN_A --root . RUN_B` or `note ID --root . "text"`.
 - Escape control characters in reasons, labels and notes in terminal reports.
   JSON, records and command output retain their original content.
 - Add project readings from arguments, flags, TOML, JSON and the environment.

@@ -13,7 +13,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from ocura_oss import (
     __version__,
@@ -49,6 +49,38 @@ class _ArgumentParser(argparse.ArgumentParser):
         self.print_usage(sys.stderr)
         print(f"{self.prog}: error: {message}", file=sys.stderr)
         raise _ParserError(message)
+
+    def parse_known_args(self, args: Any = None, namespace: Any = None) -> Any:
+        if args is not None and self._subparsers is None:  # One command's own arguments.
+            args = self._options_first(list(args))
+        return super().parse_known_args(args, namespace)
+
+    def _options_first(self, tokens: list[str]) -> list[str]:
+        """Move options ahead of the other arguments, so they can be given in any order.
+
+        argparse fills every positional from the first one it meets, so in
+        ``compare A --root . B`` it has no place left for B.
+        """
+        end = tokens.index("--") if "--" in tokens else len(tokens)
+        known = {name: item.nargs != 0 for item in self._actions for name in item.option_strings}
+        options: list[str] = []
+        others: list[str] = []
+        rest = iter(tokens[:end])
+        for token in rest:
+            name, equals, _ = token.partition("=")
+            matches = [name] if name in known else []
+            if not matches and name.startswith("--"):  # argparse accepts a unique prefix.
+                matches = [option for option in known if option.startswith(name)]
+            if not matches:
+                others.append(token)  # Such as a note that starts with a dash.
+                continue
+            options.append(token)
+            if not equals and known[matches[0]]:
+                value = next(rest, None)
+                if value is None:
+                    return tokens  # argparse reports the missing value.
+                options.append(value)
+        return options + others + tokens[end:]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
