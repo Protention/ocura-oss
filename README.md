@@ -198,42 +198,58 @@ See [use cases](https://github.com/Protention/ocura-oss/blob/main/docs/use-cases
 
 ## Python and automation
 
+### Did the program use the label?
+
+With the checkout installed, run this in a directory where `batch-demo` does
+not exist. Both runs pass and both are labeled `batch=4`. The first omits
+`--batch`, so its Python parser returns the default of 8. The second passes
+the label to the command with `substitute=True`.
+
 ```python
 import sys
-from ocura_oss import branch, compare, initialize, run, verify
+from pathlib import Path
 
-root = initialize("experiment", name="example").root
-baseline = run([sys.executable, "-c", "print(1)"], root=root, parameters={"count": "1"})
-child = branch(baseline.branch_point.id, root=root, reason="try count 2", parameters={"count": "2"})
-run([sys.executable, "-c", "print(2)"], root=root, pathway_id=child.id)
-assert verify(root).ok
-comparison = compare(source_branch_point_id=baseline.branch_point.id, root=root)
-```
+from ocura_oss import compare_runs, initialize, run
 
-The Python API can also replace the separate `branch()` and child
-`run()` calls:
-
-```python
-variation = run(
-    [sys.executable, "-c", "print(2)"],
-    root=root,
-    source_branch_point_id=baseline.branch_point.id,
-    reason="try count 2",
-    parameters={"count": "2"},
+root = Path("batch-demo")
+root.mkdir()
+initialize(root)
+(root / "check.py").write_text(
+    "import argparse\n"
+    "parser = argparse.ArgumentParser()\n"
+    "parser.add_argument('--batch', type=int, default=8)\n"
+    "print(parser.parse_args().batch)\n",
+    encoding="utf-8",
 )
+(root / "ocura-oss.toml").write_text('["check.py"]\nbatch = "argparse:batch"\n', encoding="utf-8")
+
+command = [sys.executable, "check.py"]
+labels = {"batch": "4"}
+first = run(command, root=root, parameters=labels)
+fixed = run(
+    [*command, "--batch", "{batch}"],
+    root=root,
+    source_branch_point_id=first.branch_point.id,
+    reason="pass the labeled value to the parser",
+    parameters=labels,
+    substitute=True,
+)
+pair = compare_runs(first.record.id, fixed.record.id, root=root)
+print(pair.observed["left_mismatch"])  # ('batch',)
+print(pair.observed["changed"])        # ('batch',)
+print(pair.output["stdout"].changed)   # True
 ```
 
-It returns the same `RunExecution`; the child's ID is `variation.record.pathway_id`.
+`ocura-oss runs --root batch-demo --observed batch=8` finds the first run.
+`ocura-oss compare --root batch-demo` shows the recorded reason and the change
+from 8 to 4. A parser reading describes what the parser returned. The program
+can still change the value later.
 
-Use `Store(root).read_verified_log(run_id=baseline.record.id, stream="stdout")` to consume recorded
-output as bytes checked against the stored run record's byte count and SHA-256 digest.
-Raw and gzip storage return the same original bytes.
-The method also accepts `stream="stderr"`; decoding and metric interpretation
-remain with your script. See the [Python API](https://github.com/Protention/ocura-oss/blob/main/docs/python-api.md#storeread_verified_log).
-
-An agent can use the same CLI or Python workflow inside its existing execution
-environment. The [automation guide](https://github.com/Protention/ocura-oss/blob/main/docs/automation.md) explains JSON results,
-exit codes, parameter labels, and how to inspect earlier attempts.
+For verified bytes, use [`Store.read_verified_log`](https://github.com/Protention/ocura-oss/blob/main/docs/python-api.md#storeread_verified_log).
+The [automation guide](https://github.com/Protention/ocura-oss/blob/main/docs/automation.md) covers JSON results, exit codes, and retries.
+An agent with a shell can use the same commands. An MCP client can start
+[`ocura-oss mcp`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#mcp) to inspect runs, compare two IDs, and edit notes
+or tags. The MCP server cannot launch workloads.
 
 ## Documentation
 

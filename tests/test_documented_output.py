@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The `compare` output shown in the README and the overview is what the CLI prints."""
+"""Keep the CLI output and Python example in both getting-started guides reproducible."""
 
 import contextlib
 import io
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -63,6 +64,34 @@ class DocumentedCompareOutputTests(unittest.TestCase):
                 blocks = BLOCK.findall((REPO / name).read_text(encoding="utf-8"))
                 self.assertEqual(len(blocks), 1, f"{name} should show one compare result")
                 self.assertEqual(shape(blocks[0]), shape(printed))
+
+    def test_python_example_catches_a_parser_default_and_corrects_it(self):
+        examples = []
+        for name in DOCUMENTS:
+            text = (REPO / name).read_text(encoding="utf-8")
+            example = text.split("### Did the program use the label?", 1)[1]
+            examples.append(example.split("```python\n", 1)[1].split("```", 1)[0])
+        self.assertEqual(examples[0], examples[1])
+        with tempfile.TemporaryDirectory() as temporary:
+            done = subprocess.run(
+                [sys.executable, "-c", examples[0]],
+                cwd=temporary,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stdout.splitlines(), ["('batch',)", "('batch',)", "True"])
+            root = Path(temporary) / "batch-demo"
+            page = json.loads(self.invoke(root, "runs", "--observed", "batch=8", "--json"))
+            comparison = json.loads(self.invoke(root, "compare", "--json"))
+            self.assertEqual(
+                [item["id"] for item in page["runs"]], [comparison["source_run"]["id"]]
+            )
+            child = comparison["children"][0]
+            self.assertEqual(child["observed"]["changed"]["batch"], {"source": "8", "child": "4"})
+            self.assertEqual(child["observed"]["contradicted"], {})
 
 
 if __name__ == "__main__":
