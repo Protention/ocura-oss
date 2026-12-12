@@ -348,7 +348,7 @@ Comparison is a read-only operation over recorded state. For a child with more t
 
 `ComparisonState.READY` means every child has evidence. `PARTIAL` means at least one child lacks evidence. `NO_BRANCH` means the source has no child pathways.
 
-Parameter deltas contain inherited, added, and changed values.
+Parameter deltas contain inherited, added, changed and source-only values.
 
 #### Example
 
@@ -358,6 +358,30 @@ from ocura_oss import ComparisonState, compare
 result = compare("branch-point-<id>", root="experiment")
 if result.state is ComparisonState.PARTIAL:
     missing = [child.pathway_id for child in result.children if child.missing_evidence]
+```
+
+### `ocura_oss.compare_runs`
+
+```python
+compare_runs(
+    left_run_id: str,
+    right_run_id: str,
+    *,
+    root: os.PathLike[str] | str | None = None,
+) -> RunComparison
+```
+
+Pass the full IDs of two different finished runs. They may be earlier retries or
+have no branch in common. Their order is preserved. Invalid selection, missing
+terminal points, or failed record or log verification raises `StoreError`.
+Use `compare` to follow branches from a source.
+
+```python
+from ocura_oss import compare_runs
+
+pair = compare_runs(first.record.id, second.record.id, root=root)
+if pair.output["stderr"].changed is True:
+    print("Check stderr for", pair.left.id, pair.right.id)
 ```
 
 ### `ocura_oss.verify`
@@ -1545,6 +1569,7 @@ ParameterDelta(
     inherited: Mapping[str, str],
     added: Mapping[str, str],
     changed: Mapping[str, Mapping[str, str]],
+    source_only: Mapping[str, str] = field(default_factory=dict),
 )
 ```
 
@@ -1557,14 +1582,13 @@ Declared parameter relationship between source and child values.
 | `inherited` | mapping of string to string | Keys present with the same value in source and child |
 | `added` | mapping of string to string | Keys present only in the child |
 | `changed` | nested string mapping | Changed keys, each with `source` and `child` values |
-
-Removed source keys are outside the parameter-delta representation.
+| `source_only` | mapping of string to string | Keys present only on the source |
 
 #### Methods
 
 | Method | Returns | Description |
 | --- | --- | --- |
-| `to_dict()` | dictionary | Deterministically sorted `inherited`, `added`, and `changed` mappings |
+| `to_dict()` | dictionary | Sorted `inherited`, `added`, and `changed` mappings, plus `source_only` when nonempty |
 | `phrase()` | string | Concise text summary, or `(none)` when the delta has no represented entries |
 
 ### `ocura_oss.Observed`
@@ -1642,6 +1666,32 @@ How the launch context two runs recorded differs.
 
 `to_dict() -> dict` and `phrase() -> str` work as on `ParameterDelta`.
 
+### `ocura_oss.StreamDelta`
+
+`StreamDelta(before_bytes: int | None, after_bytes: int | None, changed: bool | None)`
+describes the verified original bytes of one stream. If either run lacks
+capture, its byte count and `changed` are `None`. Two captured empty streams
+give `StreamDelta(0, 0, False)`. `to_dict()` returns the three fields and
+`phrase()` returns a text summary.
+
+### `ocura_oss.RunComparison`
+
+`compare_runs` returns a frozen result in caller order.
+
+| Attribute | Meaning |
+| --- | --- |
+| `left`, `right` | The two `RunSummary` objects |
+| `relationship` | `same_pathway`, `left_from_right`, `right_from_left`, or `no_direct_branch` |
+| `parameters`, `observed` | Mappings of categories to tuples of names as in the [two-run view](cli.md#two-specific-runs). `observed` is `None` without mappings |
+| `command` | `CommandDelta` with token differences, or `None` if either run masked arguments. No child-specific label check |
+| `context` | Full `ContextDelta`. The existing `source` and `child` fields here mean left and right |
+| `changed_context` | Tuple of changed fact names with file paths grouped as `files` |
+| `output` | Mapping from `stdout` and `stderr` to `StreamDelta` |
+
+`to_dict(*, include_command=False)` returns the [two-run JSON view](cli.md#two-specific-runs).
+Use this method for a summary. The Python objects themselves can hold file names,
+context values and command tokens.
+
 ### `ocura_oss.ChildComparison`
 
 ```python
@@ -1657,6 +1707,7 @@ ChildComparison(
     command: CommandDelta | None = None,
     context: ContextDelta | None = None,
     observed: ObservedDelta | None = None,
+    output: Mapping[str, StreamDelta] | None = None,
 )
 ```
 
@@ -1677,6 +1728,7 @@ Comparison of one child pathway with its source run.
 | `command` | `CommandDelta` or None | Command differences when child evidence exists |
 | `context` | `ContextDelta` or None | Launch context differences when child evidence exists |
 | `observed` | `ObservedDelta` or None | Observed value differences when either run had a mapping |
+| `output` | mapping or None | `stdout` and `stderr` as `StreamDelta` objects, or `None` without a child run |
 
 #### Methods
 

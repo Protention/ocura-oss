@@ -31,7 +31,7 @@ Commands run against one project root. Unless `--root PATH` is supplied, the roo
 | `pathways` | List pathway lineage and evidence status |
 | `branch-points` | List terminal evidence boundaries |
 | `branch` | Create a metadata-only child pathway |
-| `compare` | Compare a source run with runs on its child pathways |
+| `compare` | Compare two finished runs or a source with its branches |
 | `verify` | Recheck records, relationships, and referenced logs |
 | `manifest` | Print one checksum line per verified record, to keep elsewhere |
 | `attempts` | List runs that have started and are not yet finalized |
@@ -693,11 +693,51 @@ ocura-oss branch --from branch-point-<id> --reason "increase batch" --param batc
 
 ## `compare`
 
-Compare one verified source run with the newest recorded run on each child pathway created from its branch point.
+Choose two finished runs by ID, or review the branches from a source. Both forms
+verify captured logs before reporting a result. Neither executes the commands.
 
 ```text
+ocura-oss compare RUN_A RUN_B [--root PATH] [--command] [--json]
 ocura-oss compare [--from BRANCH_POINT_ID] [--root PATH] [--command] [--json]
 ```
+
+#### Two specific runs
+
+Use `ocura-oss runs` to find the IDs. Supply exactly two different run IDs or
+unique prefixes, in the order you want. These may be independent attempts,
+earlier retries, or runs on different branches. Combining run IDs with `--from`
+is an error. The command checks both records and their lineage, scans branch
+points for one terminal point per run, and verifies the two runs' captured logs.
+An unreadable or damaged branch point can block the scan. Use `verify` for a
+check of the whole ledger including unrelated logs.
+
+With two IDs the JSON document has these fields. There is no branch selection
+or `state` field.
+
+| Field | Meaning |
+| --- | --- |
+| `left`, `right` | Run summaries in the requested order, each with the full ID, pathway ID, outcome, start time, duration and return code |
+| `relationship` | `same_pathway`, `right_from_left`, `left_from_right`, or `no_direct_branch`. A direct branch must name the other run's exact terminal point |
+| `parameters` | Lists of label names grouped by `changed`, `unchanged`, `left_only` and `right_only` |
+| `command` | `masked` and `changed`. When either side masked an argument, `changed` is null and tokens are withheld even with `--command`. Otherwise that flag adds `changes` with `left` and `right` token arrays |
+| `observed` | Lists of names grouped by `changed`, `unchanged`, `unknown`, `remapped`, `left_mismatch` and `right_mismatch`. A mismatch means a label disagrees with that run's observation. Null when neither run has a mapping |
+| `context` | `left_recorded`, `right_recorded`, `both_dirty` and a `changed` list of fact names. File changes are grouped as `files`. Check both recorded flags before interpreting an empty list |
+| `output` | Verified stream comparisons as described below |
+
+This view leaves out label and observation values, file paths, branch reasons,
+notes and log contents. Names and IDs are still visible. Use `show RUN_ID --json`
+for values and `logs RUN_ID --stream stderr --tail 10` for a verified excerpt.
+
+#### Captured output
+
+Both forms compare the original bytes of `stdout` and `stderr`, including when
+one copy is compressed. Each stream has `before_bytes`, `after_bytes`, and
+`changed`. The first two are sizes in argument order, or source then child for
+a branch. A missing capture gives a null size and a null `changed` even when
+both runs opted out. A captured empty stream has size zero. Two captured
+streams match when both byte counts and SHA-256 digests agree. A missing or
+damaged log that should exist is an error. A difference tells you the bytes
+changed. Read the logs to decide what that means for your workload.
 
 #### Options
 
@@ -708,7 +748,7 @@ ocura-oss compare [--from BRANCH_POINT_ID] [--root PATH] [--command] [--json]
 | `--command` | flag | false | Also show the command arguments that differ |
 | `--json` | flag | false | Emit a structured comparison document |
 
-#### Source selection
+#### Branch selection
 
 With `--from`, comparison verifies the selected source and the child evidence used in the result.
 
@@ -724,7 +764,9 @@ Without `--from`, the complete state must pass verification before Ocura OSS sel
 
 For a child with multiple run records, comparison uses the newest run record by start time and identifier. It reports pathway parameter differences and, when child evidence exists, run-level declared parameter differences. The pathway delta compares the two pathways' effective parameters. The run delta compares the labels the source run and the child run recorded, which include each run's own declarations.
 
-Parameter deltas contain inherited, added, and changed values. Removed parameters are outside the comparison schema.
+Parameter deltas contain inherited, added, and changed values. When a label is
+present only on the source, `source_only` lists its name and value. A label
+declared on just the source run need never have been inherited by the branch.
 
 #### Command and context
 
@@ -735,11 +777,9 @@ Labels are declarations, so comparison also reports what the runs recorded:
 - `observed` lists how the [observed values](state-and-verification.md#observed-values) differ. A value that either run did not observe is `unknown`, never unchanged, and so is the same text where only one run has its type. Values are the same when their text and type are, so the string `"false"` and the boolean `false` in a file differ, and the types are shown. `label differs` lists each of the child run's labels that contradicts what was observed. A label is text, so `3e-4` agrees with the number `0.0003`, but only with a string of the same text. Such a label is not searched for in the command.
 - `context` lists the differences in [launch context](state-and-verification.md#optional-launch-context), or says which run recorded none. Two work trees with uncommitted changes are never reported as the same.
 
-Comparison reads stored records and logs. It does not rerun commands.
+#### Branch JSON output
 
-#### JSON output
-
-The top-level document contains:
+With no positional run IDs the top-level document contains these fields.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -749,7 +789,7 @@ The top-level document contains:
 | `source_run` | object | Reduced source run record summary |
 | `children` | array | One comparison for each child pathway |
 
-Each child contains its pathway ID, reason, source branch point, pathway parameter delta, source run, optional child run, optional run parameter delta, `command`, `context`, `observed`, and `missing_evidence` flag. `command`, `context`, and `observed` are null when the child has no run, and `observed` also when neither run had a mapping.
+Each child contains its pathway ID, reason, source branch point, pathway parameter delta, source run, optional child run, optional run parameter delta, `command`, `context`, `observed`, `output`, and `missing_evidence` flag. `command`, `context`, `output`, and `observed` are null when the child has no run, and `observed` also when neither run had a mapping.
 
 `command` contains `changed`, `masked` (at least one argument was recorded masked), and `absent_parameters`, the labels listed as `not in the command`. With `--command` it adds `changes`, a list of objects with `source` and `child` token arrays; an option before a changed value is included with it.
 
@@ -989,7 +1029,7 @@ Each tool runs the command of the same name and returns what it prints with `--j
 | `runs` | `pathway`, `outcome`, `tag`, `observed` (a list), `after`, `limit` | The [`runs`](#runs-and-show) page |
 | `show` | `run`, `command` | One run, as [`show`](#runs-and-show) |
 | `logs` | `run`, `stream`, `tail`, `search` | Text from one verified log |
-| `compare` | `from`, `command` | The [`compare`](#compare) result |
+| `compare` | `runs` (array of two run IDs) or `from` (branch point), `command` | The [`compare`](#compare) result for that selection |
 | `verify` | none | The [`verify`](#verify) report |
 | `attempts` | none | Unfinished runs, as [`attempts`](#attempts) |
 | `note` | `run`, `text` | The run's note after replacing its text, as [`note`](#note-and-tag) |

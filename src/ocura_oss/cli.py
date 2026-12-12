@@ -10,7 +10,7 @@ import errno
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import NoReturn
@@ -444,15 +444,22 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
 
     compare_parser = subparsers.add_parser(
         "compare",
-        help="compare a source run with its child runs",
+        help="compare two finished runs or a source with its branches",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Compares a branch point's source run with every child pathway"
+            "Give two run IDs in order to compare those exact runs, including retries.\n"
+            "With no run IDs, compare a branch point's source run with every child pathway"
             " created from it. State is ready when every child has terminal"
             " evidence, partial when at least one child lacks evidence, and"
             " no_branch when there are no children. Returns exit code 2 if"
             " required records or logs fail verification."
         ),
+    )
+    compare_parser.add_argument(
+        "runs",
+        nargs="*",
+        metavar="RUN_ID",
+        help="two different run IDs or unique prefixes from 'ocura-oss runs' (omit with --from)",
     )
     compare_parser.add_argument(
         "--root",
@@ -1228,7 +1235,20 @@ def _branch(args: argparse.Namespace) -> int:
 
 
 def _compare(args: argparse.Namespace) -> int:
+    if args.runs and (len(args.runs) != 2 or args.source is not None):
+        raise StoreError(
+            "give two run IDs for 'compare RUN_A RUN_B', or use 'compare --from BRANCH_POINT_ID'",
+            code="invalid_input",
+        )
     state = _open_store(args.root, archive=args.archive)
+    if args.runs:
+        left, right = (state.resolve_id(value, "run") for value in args.runs)
+        pair = branching.compare_runs(state, left, right)
+        if args.json:
+            _emit_json(pair.to_dict(include_command=args.command))
+        else:
+            _print_pair(pair, include_command=args.command)
+        return EXIT_OK
     source = None if args.source is None else state.resolve_id(args.source, "branch_point")
     result = branching.compare(state, source)
     if args.json:
@@ -1237,13 +1257,15 @@ def _compare(args: argparse.Namespace) -> int:
     print(f"comparison: {result.state.value}")
     print(f"source branch point: {result.source_branch_point_id}")
     print(f"source pathway: {result.source_pathway_id}")
-    print(f"source run: {_run_phrase(result.source_run)}")
+    print(f"source run: {_comparison_run(result.source_run)}")
+    if not result.children:
+        print("No branches from this run. Use 'ocura-oss runs' to find two run IDs,")
+        print("then 'ocura-oss compare RUN_A RUN_B' to compare those attempts.")
     for child in result.children:
         print(f"child pathway: {child.pathway_id}")
         print(f"  reason: {child.reason}")
         print(f"  parameters: {child.parameters.phrase()}")
-        print(f"  source run: {_run_phrase(child.source_run)}")
-        print(f"  child run: {_run_phrase(child.child_run)}")
+        print(f"  child run: {_comparison_run(child.child_run)}")
         if child.run_parameters is not None:
             print(f"  run parameters: {child.run_parameters.phrase()}")
         if child.command is not None:
@@ -1257,7 +1279,62 @@ def _compare(args: argparse.Namespace) -> int:
                 print(f"  label differs: {key}={label}, observed {value!a}")
         if child.context is not None:
             print(f"  context: {child.context.phrase()}")
+        if child.output is not None:
+            _print_output(child.output)
     return EXIT_OK
+
+
+def _comparison_run(run: model.RunSummary | None) -> str:
+    if run is None:
+        return "missing evidence"
+    code = f"  exit {run.return_code}" if run.return_code is not None else ""
+    return f"{_run_phrase(run)}{code}  {run.id}"
+
+
+def _print_output(output: Mapping[str, model.StreamDelta]) -> None:
+    for name, delta in output.items():
+        print(f"  {name}: {delta.phrase()}")
+
+
+def _print_pair(pair: model.RunComparison, *, include_command: bool) -> None:
+    def keys(groups: Mapping[str, tuple[str, ...]]) -> str:
+        return (
+            "; ".join(
+                f"{group.replace('_', ' ')} {', '.join(names)}"
+                for group, names in groups.items()
+                if names
+            )
+            or "(none)"
+        )
+
+    relation = {
+        "same_pathway": "same pathway",
+        "right_from_left": "right branched from left",
+        "left_from_right": "left branched from right",
+        "no_direct_branch": "no direct branch recorded",
+    }
+    print(f"comparison: two runs ({relation[pair.relationship]})")
+    print(f"left run:  {_comparison_run(pair.left)}")
+    print(f"right run: {_comparison_run(pair.right)}")
+    print(f"  labels: {keys(pair.parameters)}")
+    command = (
+        pair.command.phrase(include_command=include_command) if pair.command else "unknown (masked)"
+    )
+    print(f"  command: {command}")
+    if pair.observed is not None:
+        print(f"  observed: {keys(pair.observed)}")
+    context = pair.context
+    if context.source_recorded and context.child_recorded:
+        facts = ["changed " + ", ".join(pair.changed_context)] if pair.changed_context else []
+        if context.both_dirty:
+            facts.append("both runs had uncommitted changes, which are not compared")
+        detail = "; ".join(facts) or "unchanged"
+    elif context.source_recorded or context.child_recorded:
+        detail = "recorded only on the " + ("left" if context.source_recorded else "right")
+    else:
+        detail = "not recorded"
+    print(f"  context: {detail}")
+    _print_output(pair.output)
 
 
 def _run_phrase(summary: model.RunSummary | None) -> str:

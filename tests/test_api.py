@@ -39,15 +39,18 @@ class PublicSurfaceTests(unittest.TestCase):
                 "Pathway",
                 "RecoveredAttempt",
                 "RecoveryAction",
+                "RunComparison",
                 "RunContext",
                 "RunExecution",
                 "RunSummary",
                 "StateVerification",
                 "Store",
                 "StoreError",
+                "StreamDelta",
                 "__version__",
                 "branch",
                 "compare",
+                "compare_runs",
                 "initialize",
                 "recover",
                 "run",
@@ -166,6 +169,7 @@ class ProgrammaticWorkflowTests(unittest.TestCase):
         for operation in (
             lambda: ocura_oss.run([sys.executable, "-c", "pass"], root=self.root),
             lambda: ocura_oss.compare(root=self.root),
+            lambda: ocura_oss.compare_runs("a", "b", root=self.root),
             lambda: ocura_oss.verify(self.root),
         ):
             with self.subTest(operation=operation), self.assertRaises(ocura_oss.StoreError):

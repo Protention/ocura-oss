@@ -13,7 +13,8 @@ import math
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from typing import Literal
 
 SCHEMA_VERSION = 4
 OLDEST_READABLE_SCHEMA = 3
@@ -345,6 +346,7 @@ def parameter_delta(
     inherited = {}
     added = {}
     changed = {}
+    source_only = {}
     for key in sorted(set(source_parameters) | set(child_parameters)):
         in_source = key in source_parameters
         in_child = key in child_parameters
@@ -358,7 +360,9 @@ def parameter_delta(
                 }
         elif in_child:
             added[key] = child_parameters[key]
-    return ParameterDelta(inherited=inherited, added=added, changed=changed)
+        else:
+            source_only[key] = source_parameters[key]
+    return ParameterDelta(inherited, added, changed, source_only)
 
 
 @dataclass(frozen=True)
@@ -966,8 +970,8 @@ def working_payload(schema_version: int, kind: str, payload: Mapping[str, object
     for name in _STREAMS:
         entry = streams.get(name, {})
         _require(isinstance(entry, dict), f"streams.{name} must be an object")
-        for field in fields:
-            working[f"{name}_{field}"] = entry.get(field)
+        for key in fields:
+            working[f"{name}_{key}"] = entry.get(key)
     return working
 
 
@@ -1149,11 +1153,12 @@ class BranchPointSummary:
 
 @dataclass(frozen=True)
 class ParameterDelta:
-    """Inherited, added, and changed declared parameters."""
+    """Declared parameters on both sides and labels unique to either run."""
 
     inherited: Mapping[str, str]
     added: Mapping[str, str]
     changed: Mapping[str, Mapping[str, str]]
+    source_only: Mapping[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -1162,6 +1167,7 @@ class ParameterDelta:
             "changed": {
                 key: dict(sorted(value.items())) for key, value in sorted(self.changed.items())
             },
+            **({"source_only": dict(sorted(self.source_only.items()))} if self.source_only else {}),
         }
 
     def phrase(self) -> str:
@@ -1170,6 +1176,8 @@ class ParameterDelta:
             parts.append(f"added {key}={value}")
         for key, delta in sorted(self.changed.items()):
             parts.append(f"changed {key} ({delta['source']} -> {delta['child']})")
+        for key, value in sorted(self.source_only.items()):
+            parts.append(f"source only {key}={value}")
         for key, value in sorted(self.inherited.items()):
             parts.append(f"inherited {key}={value}")
         return "; ".join(parts) if parts else "(none)"
@@ -1222,7 +1230,9 @@ def _shown(token: str) -> str:
     return token if token and plain else json.dumps(token)
 
 
-def command_delta(source: RunRecord, child: RunRecord, parameters: ParameterDelta) -> CommandDelta:
+def command_delta(
+    source: RunRecord, child: RunRecord, parameters: ParameterDelta | None = None
+) -> CommandDelta:
     import difflib
 
     # Pairing each token with whether it was masked keeps a real "<masked>" distinct.
@@ -1240,7 +1250,9 @@ def command_delta(source: RunRecord, child: RunRecord, parameters: ParameterDelt
             kept = source.command[i1 - 1].startswith("-")
             i1, j1 = i1 - kept, j1 - kept
         changes.append((source.command[i1:i2], child.command[j1:j2]))
-    labels = {**parameters.added, **{k: v["child"] for k, v in parameters.changed.items()}}
+    labels = {}
+    if parameters is not None:
+        labels = {**parameters.added, **{k: v["child"] for k, v in parameters.changed.items()}}
     # A masked token might hold the value, so nothing is reported as absent then.
     absent = {} if child.masked_arguments else labels
     known = {key for key, item in (child.observed or {}).items() if item.value is not None}
@@ -1328,7 +1340,10 @@ def observed_delta(source: RunRecord, child: RunRecord) -> ObservedDelta | None:
         # Text without a type may or may not be the value that a type gives. Only a
         # development version recorded a file's value without one.
         untyped = (was is None) != (now is None) or (
-            was is None and all(side[key].source.startswith("file:") for side in (before, after))
+            was is None
+            and all(
+                key in side and side[key].source.startswith("file:") for side in (before, after)
+            )
         )
         if old is None or new is None or (untyped and _same_value(old, new)):
             unknown[key] = {"source": old, "child": new}
@@ -1338,14 +1353,6 @@ def observed_delta(source: RunRecord, child: RunRecord) -> ObservedDelta | None:
             unchanged[key] = new
         else:
             changed[key] = {"source": old, "child": new}
-    contradicted = {}
-    for key, label in child.declared_parameters.items():
-        value, kind = (after[key].value, after[key].type) if key in after else (None, None)
-        if value is None:
-            continue
-        text = label.lower() if kind in ("bool", "numpy.bool") else label
-        if text != value and (kind in ("str", "numpy.str_") or not _same_value(text, value)):
-            contradicted[key] = {"label": label, "observed": value}
     return ObservedDelta(
         changed=changed,
         unchanged=unchanged,
@@ -1355,8 +1362,22 @@ def observed_delta(source: RunRecord, child: RunRecord) -> ObservedDelta | None:
             for key in sorted(before.keys() & after.keys())
             if before[key].source != after[key].source
         ),
-        contradicted=contradicted,
+        contradicted=contradicted_labels(child),
     )
+
+
+def contradicted_labels(record: RunRecord) -> dict[str, dict[str, str]]:
+    """Labels that disagree with this run's own observations."""
+    contradicted = {}
+    for key, item in (record.observed or {}).items():
+        value, kind = item.value, item.type
+        if value is None or key not in record.declared_parameters:
+            continue
+        label = record.declared_parameters[key]
+        text = label.lower() if kind in ("bool", "numpy.bool") else label
+        if text != value and (kind in ("str", "numpy.str_") or not _same_value(text, value)):
+            contradicted[key] = {"label": label, "observed": value}
+    return contradicted
 
 
 _NUMBER = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
@@ -1445,6 +1466,103 @@ def _context_facts(context: RunContext | None) -> dict[str, str]:
 
 
 @dataclass(frozen=True)
+class StreamDelta:
+    """Comparison of original stream bytes. Missing capture makes a change unknown."""
+
+    before_bytes: int | None
+    after_bytes: int | None
+    changed: bool | None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    def phrase(self) -> str:
+        if self.changed is None:
+            return "unknown (capture missing)"
+        state = "changed" if self.changed else "unchanged"
+        return f"{state} ({self.before_bytes} -> {self.after_bytes} bytes)"
+
+
+def output_delta(before: RunRecord, after: RunRecord) -> dict[str, StreamDelta]:
+    """Compare sizes and hashes after the caller has verified both runs' logs."""
+    result = {}
+    for stream, size, digest, new_size, new_digest in (
+        (
+            "stdout",
+            before.stdout_bytes,
+            before.stdout_sha256,
+            after.stdout_bytes,
+            after.stdout_sha256,
+        ),
+        (
+            "stderr",
+            before.stderr_bytes,
+            before.stderr_sha256,
+            after.stderr_bytes,
+            after.stderr_sha256,
+        ),
+    ):
+        changed = None
+        if digest is not None and new_digest is not None:
+            changed = size != new_size or digest != new_digest
+        result[stream] = StreamDelta(size, new_size, changed)
+    return result
+
+
+RunRelationship = Literal["same_pathway", "left_from_right", "right_from_left", "no_direct_branch"]
+
+
+@dataclass(frozen=True)
+class RunComparison:
+    """Two finished runs in caller order. Their relationship is recorded separately.
+
+    Labels and observations are grouped by name only. A masked command cannot
+    be compared. The text and JSON views omit context values and file names.
+    """
+
+    left: RunSummary
+    right: RunSummary
+    relationship: RunRelationship
+    parameters: Mapping[str, tuple[str, ...]]
+    command: CommandDelta | None = field(repr=False)
+    observed: Mapping[str, tuple[str, ...]] | None
+    context: ContextDelta = field(repr=False)
+    output: Mapping[str, StreamDelta]
+
+    @property
+    def changed_context(self) -> tuple[str, ...]:
+        """Names of changed facts, grouping all file names together."""
+        return tuple(
+            sorted({"files" if k.startswith("file:") else k for k in self.context.changed})
+        )
+
+    def to_dict(self, *, include_command: bool = False) -> dict:
+        command: dict = {
+            "masked": self.command is None,
+            "changed": bool(self.command.changes) if self.command else None,
+        }
+        if self.command and include_command:
+            command["changes"] = [
+                {"left": list(a), "right": list(b)} for a, b in self.command.changes
+            ]
+        return {
+            "left": self.left.to_dict(),
+            "right": self.right.to_dict(),
+            "relationship": self.relationship,
+            "parameters": {k: list(v) for k, v in self.parameters.items()},
+            "command": command,
+            "observed": {k: list(v) for k, v in self.observed.items()} if self.observed else None,
+            "context": {
+                "left_recorded": self.context.source_recorded,
+                "right_recorded": self.context.child_recorded,
+                "both_dirty": self.context.both_dirty,
+                "changed": list(self.changed_context),
+            },
+            "output": {k: v.to_dict() for k, v in self.output.items()},
+        }
+
+
+@dataclass(frozen=True)
 class ChildComparison:
     """Comparison of one child pathway with its source run."""
 
@@ -1459,6 +1577,7 @@ class ChildComparison:
     command: CommandDelta | None = None
     context: ContextDelta | None = None
     observed: ObservedDelta | None = None
+    output: Mapping[str, StreamDelta] | None = None
 
     def to_dict(self, *, include_command: bool = False) -> dict:
         command, context = self.command, self.context
@@ -1473,6 +1592,7 @@ class ChildComparison:
             "command": (command.to_dict(include_command=include_command) if command else None),
             "context": context.to_dict() if context else None,
             "observed": self.observed.to_dict() if self.observed else None,
+            "output": {k: v.to_dict() for k, v in self.output.items()} if self.output else None,
             "missing_evidence": self.missing_evidence,
         }
 

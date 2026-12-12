@@ -100,6 +100,68 @@ def select_source_branch_point(
     return load_verified_source(store, selected.id)
 
 
+def compare_runs(store: Store, left_run_id: str, right_run_id: str) -> model.RunComparison:
+    """Verify the two named runs, without choosing a baseline or replacing a retry."""
+    if left_run_id == right_run_id:
+        raise StoreError("compare requires two different runs", code="invalid_input")
+    left, right = store.load_run(left_run_id), store.load_run(right_run_id)
+    # A run record can exist before its terminal point is saved. Find both
+    # points in one pass, including duplicates that a first-match lookup misses.
+    points: dict[str, model.BranchPoint] = {}
+    for point in store.list_branch_points():
+        if point.run_id not in (left.id, right.id):
+            continue
+        if point.run_id in points:
+            raise StoreError(
+                f"run {point.run_id} has multiple branch points", code="integrity_error"
+            )
+        points[point.run_id] = point
+    for record in (left, right):
+        if record.id not in points:
+            raise StoreError(f"run {record.id} has no terminal branch point")
+        store.load_branch_point(points[record.id].id)
+        store.verify_run_evidence(record)
+
+    relationship: model.RunRelationship = "no_direct_branch"
+    if left.pathway_id == right.pathway_id:
+        relationship = "same_pathway"
+    elif store.load_pathway(right.pathway_id).source_branch_point_id == points[left.id].id:
+        relationship = "right_from_left"
+    elif store.load_pathway(left.pathway_id).source_branch_point_id == points[right.id].id:
+        relationship = "left_from_right"
+
+    labels = model.parameter_delta(left.declared_parameters, right.declared_parameters)
+    observed = model.observed_delta(left, right)
+    return model.RunComparison(
+        left=model.run_summary_from_run(left),
+        right=model.run_summary_from_run(right),
+        relationship=relationship,
+        parameters={
+            "changed": tuple(labels.changed),
+            "unchanged": tuple(labels.inherited),
+            "left_only": tuple(labels.source_only),
+            "right_only": tuple(labels.added),
+        },
+        command=(
+            None
+            if left.masked_arguments or right.masked_arguments
+            else model.command_delta(left, right)
+        ),
+        observed={
+            "changed": tuple(observed.changed),
+            "unchanged": tuple(observed.unchanged),
+            "unknown": tuple(observed.unknown),
+            "remapped": observed.remapped,
+            "left_mismatch": tuple(sorted(model.contradicted_labels(left))),
+            "right_mismatch": tuple(sorted(observed.contradicted)),
+        }
+        if observed
+        else None,
+        context=model.context_delta(left.context, right.context),
+        output=model.output_delta(left, right),
+    )
+
+
 def compare(store: Store, branch_point_id: str | None = None) -> model.ComparisonResult:
     """Compare a source run with every child pathway created from its branch point."""
     if branch_point_id is None:
@@ -138,6 +200,7 @@ def compare(store: Store, branch_point_id: str | None = None) -> model.Compariso
         command: model.CommandDelta | None = None
         context: model.ContextDelta | None = None
         observed: model.ObservedDelta | None = None
+        output = None
         newest = newest_by_pathway.get(child.id)
         if newest is not None:
             loaded = store.load_run(newest.id)
@@ -149,6 +212,7 @@ def compare(store: Store, branch_point_id: str | None = None) -> model.Compariso
             command = model.command_delta(record, loaded, run_parameters)
             context = model.context_delta(record.context, loaded.context)
             observed = model.observed_delta(record, loaded)
+            output = model.output_delta(record, loaded)
         else:
             any_missing = True
         delta = model.parameter_delta(pathway.parameters, child.parameters)
@@ -165,6 +229,7 @@ def compare(store: Store, branch_point_id: str | None = None) -> model.Compariso
                 command=command,
                 context=context,
                 observed=observed,
+                output=output,
             )
         )
 

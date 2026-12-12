@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ocura_oss import Store, cli, initialize, mcp, run
+from ocura_oss import Store, cli, compare_runs, initialize, mcp, run
 
 MODERN = {
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -87,6 +87,21 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(text.split(), ["3:gamma"])
         text, failed = self.call("logs", run=self.record.id, tail=0)
         self.assertEqual((json.loads(text)["error"]["code"], failed), ("invalid_input", True))
+
+    def test_compare_accepts_two_run_ids_and_matches_the_python_summary(self):
+        other = run([sys.executable, "-c", "print('private')"], root=self.root)
+        ids = [other.record.id, self.record.id]
+        expected = compare_runs(*ids, root=self.root)
+        for detailed in (False, True):
+            text, failed = self.call("compare", runs=[i[:16] for i in ids], command=detailed)
+            self.assertFalse(failed)
+            self.assertEqual(json.loads(text), expected.to_dict(include_command=detailed))
+            self.assertEqual("private" in text, detailed)
+        for invalid in ([], ids[:1], [*ids, ids[0]], [ids[0], "--help"], [False, ids[1]]):
+            text, failed = self.call("compare", runs=invalid)
+            self.assertEqual((json.loads(text)["error"]["code"], failed), ("invalid_input", True))
+        self.assertTrue(self.call("compare", runs=ids, **{"from": other.branch_point.id})[1])
+        self.assertEqual(json.loads(self.call("compare")[0])["state"], "no_branch")
 
     def test_a_refused_call_is_an_error_and_a_check_that_finds_problems_is_not(self):
         for arguments in ({"run": "ffff"}, {"run": self.record.id, "root": "elsewhere"}, {}):

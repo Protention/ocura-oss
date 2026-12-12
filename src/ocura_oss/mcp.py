@@ -28,14 +28,14 @@ _CAPABILITIES: dict = {"tools": {}}
 _INSTRUCTIONS = (
     "Access to this project's Ocura OSS ledger of recorded command runs."
     " `runs` lists them, failed and interrupted ones included; `show` describes one;"
-    " `logs` reads the end of its output or searches it; `compare` sets a run beside"
-    " the runs branched from it. `note` and `tag` keep editable commentary on a run"
+    " `logs` reads the end of its output or searches it; `compare` checks two named runs"
+    " or a source and its branches. `note` and `tag` keep editable commentary on a run"
     " without changing its record. An ID may be shortened to its first four or more"
     " hexadecimal characters. To record a run, use `ocura-oss run` in a shell."
 )
 _LOG_LIMIT = 64 * 1024
 _TYPES = {"string": str, "integer": int, "boolean": bool, "array": list}
-_POSITIONAL = ("run", "text", "tags")  # Arguments the commands take as positionals.
+_POSITIONAL = ("run", "text", "tags", "runs")  # Arguments the commands take as positionals.
 
 
 def _tool(
@@ -98,10 +98,17 @@ _TOOLS = {
         required=["run"],
     ),
     "compare": _tool(
-        "Set a source run beside the run on each pathway branched from it: the reason"
-        " for each branch, parameter changes, outcomes, timing, whether the command or"
-        " launch context changed, and changed parameters its command does not contain.",
+        "Compare two finished runs in the order given, including whether verified output"
+        " changed. Without runs, compare a source with the latest run on each branch,"
+        " including reasons and parameter values.",
         {
+            "runs": {
+                "type": "array",
+                "items": _RUN,
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "Two different run IDs or unique prefixes. Omit with from.",
+            },
             "command": {"type": "boolean", "description": "Also the arguments that differ."},
             "from": _text(
                 "Source branch point (branch-point-... or a unique prefix)."
@@ -253,6 +260,7 @@ class Server:
             elif key not in _POSITIONAL and value is not False:
                 argv.append(f"--{key}" if value is True else f"--{key}={value}")
         given = [arguments[key] for key in ("run", "text") if key in arguments]
+        given.extend(arguments.get("runs", []))
         if given:  # After `--` a value is never read as an option.
             argv += ["--", *given, *arguments.get("tags", [])]
         # The command prints to this capture, so stdout carries protocol messages only.
@@ -284,6 +292,8 @@ def _problem(schema: dict, arguments: dict) -> str | None:
             return f"argument {key} must be of type {kind}"
         if isinstance(value, list) and any(type(item) is not str for item in value):
             return f"argument {key} must hold only strings"
+        if key == "runs" and isinstance(value, list) and len(value) != 2:
+            return "runs must contain exactly two run IDs"
     return None
 
 

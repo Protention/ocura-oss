@@ -14,7 +14,7 @@ from ocura_oss import branching, logstorage, model, runner
 from ocura_oss.demo import DemoReport
 from ocura_oss.demo import run_demo as _run_demo
 from ocura_oss.errors import with_execution
-from ocura_oss.model import ComparisonResult, Ledger, Pathway
+from ocura_oss.model import ComparisonResult, Ledger, Pathway, RunComparison
 from ocura_oss.runner import RunExecution
 from ocura_oss.store import RecoveredAttempt, StateVerification, Store, StoreError
 
@@ -189,6 +189,14 @@ def compare(source_branch_point_id: str | None = None, *, root: _Root = None) ->
     """
     store = _required_store(root)
     return branching.compare(store, source_branch_point_id)
+
+
+def compare_runs(left_run_id: str, right_run_id: str, *, root: _Root = None) -> RunComparison:
+    """Compare two different finished runs by full ID, in the order given.
+
+    Check their records, lineage and captured logs. No branch is required.
+    """
+    return branching.compare_runs(_required_store(root), left_run_id, right_run_id)
 
 
 def verify(root: _Root = None, *, against: Iterable[str] | None = None) -> StateVerification:
