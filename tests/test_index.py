@@ -123,7 +123,11 @@ class IndexTests(unittest.TestCase):
         mapping = '["t.py"]\nlr = "arg:--lr"\nseed = "arg:--seed"\n'
         (self.root / "ocura-oss.toml").write_text(mapping)
         made = [
-            run([sys.executable, "t.py", *(["--lr", lr] if lr else [])], root=self.root).record
+            run(
+                [sys.executable, "t.py", *(["--lr", lr] if lr else [])],
+                root=self.root,
+                observe=True,
+            ).record
             for lr in ("1e-4", "3e-4", "1e-3", "1", None)
         ]
         self.store.annotate(made[-1].id, add=["unseen"])

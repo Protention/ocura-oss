@@ -133,6 +133,7 @@ class CompareRunsTests(unittest.TestCase):
         left = run(
             [*command, "PRIVATE-left"],
             root=self.root,
+            observe=True,
             context_files=[path],
             parameters={"batch": "PRIVATE-label"},
         )
@@ -140,6 +141,7 @@ class CompareRunsTests(unittest.TestCase):
         right = run(
             [*command, "PRIVATE-right"],
             root=self.root,
+            observe=True,
             context_files=[path],
             parameters={"batch": "PRIVATE-other"},
             source_branch_point_id=left.branch_point.id,
@@ -167,7 +169,11 @@ class CompareRunsTests(unittest.TestCase):
         first = run(command, root=self.root)
         (self.root / "ocura-oss.toml").write_text('["task.py"]\nbatch = "arg:--batch"', "utf-8")
         second = run(
-            command, root=self.root, source_branch_point_id=first.branch_point.id, reason="observe"
+            command,
+            root=self.root,
+            source_branch_point_id=first.branch_point.id,
+            reason="observe",
+            observe=True,
         )
         for a, b in ((first, second), (second, first)):
             pair = compare_runs(a.record.id, b.record.id, root=self.root)

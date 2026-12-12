@@ -80,6 +80,12 @@ if ($pair.left.id -ne $failed.run_id -or $pair.right.id -ne $fixed.run_id) { thr
 if ($pair.left.return_code -ne 1 -or $pair.right.return_code -ne 0) { throw "wrong return codes" }
 if ($pair.command.changed -ne $false -or $pair.context.changed[0] -ne "files") { throw "wrong input change" }
 if ($pair.output.stderr.changed -ne $true) { throw "wrong stderr change" }
+$minimal = ocura-oss run --minimal --json -- python -c "print(42)" | ConvertFrom-Json
+Assert-Step "minimal run"
+$saved = ocura-oss show $minimal.run_id --json --command | ConvertFrom-Json
+Assert-Step "inspect minimal run"
+if (($saved.run.command -join " ") -ne "<masked> <masked> <masked>") { throw "minimal run retained command text" }
+if ($saved.run.outcome -ne "passed" -or $saved.run.output_capture -ne "none") { throw "wrong minimal result" }
 ocura-oss verify
 Assert-Step "verify checks"
 Write-Output "quickstart passed in $work"

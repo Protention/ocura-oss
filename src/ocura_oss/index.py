@@ -120,8 +120,26 @@ class Index:
             import sqlite3
         except ImportError as exc:  # Some Python builds leave it out.
             raise Unavailable from exc
+        database: Path | str = self.path
+        if os.name == "posix":
+            # SQLite normally creates a group/world-readable file. Create it
+            # privately first and open without creation if it vanishes meanwhile.
+            # Never open and close an existing SQLite descriptor behind SQLite's
+            # back, since that can drop locks held by another connection.
+            try:
+                with contextlib.suppress(FileExistsError):
+                    os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                if table == "runs" and self.path.stat().st_mode & 0o077:
+                    # Scan the records instead of adding observations to a
+                    # shared cache. Its owner decides whether to change its mode.
+                    raise Unavailable
+            except OSError as exc:
+                raise Unavailable from exc
+            database = self.path.as_uri() + "?mode=rw"
         try:
-            connection = sqlite3.connect(self.path, timeout=_BUSY_SECONDS, isolation_level=None)
+            connection = sqlite3.connect(
+                database, timeout=_BUSY_SECONDS, isolation_level=None, uri=os.name == "posix"
+            )
             with contextlib.closing(connection):
                 connection.execute("BEGIN IMMEDIATE")
                 self._bring_up_to_date(connection, table, listed)

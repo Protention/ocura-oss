@@ -14,7 +14,7 @@ import os
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Literal, TypeVar
 
@@ -132,7 +132,7 @@ class ListedRun:
 
     branch_point_id: str
     run: model.RunSummary
-    tags: tuple[str, ...] = ()
+    tags: tuple[str, ...] = field(default=(), repr=False)
 
     def to_dict(self) -> dict:
         listed = {**self.run.to_dict(), "branch_point_id": self.branch_point_id}
@@ -583,7 +583,7 @@ class Store:
         reader that finds the record unlocked knows its recorder is gone.
         """
         self._require_writable()
-        self.attempts_dir.mkdir(parents=True, exist_ok=True)
+        self.attempts_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with locking.hold(self._attempt_lock(attempt.id)):
             self._write_record(
                 self._attempt_path(attempt.id), "attempt", model.attempt_to_payload(attempt)
@@ -696,7 +696,7 @@ class Store:
             path = self._evidence_path(attempt.id, relative)
             try:
                 # A recorder stopped before opening a log captured nothing.
-                open(path, "ab").close()
+                open(path, "ab", opener=logstorage.private_opener).close()
                 measured.append(size_and_sha256(path))
             except OSError as exc:
                 raise StoreError(f"attempt {attempt.id} log is unreadable: {relative}") from exc
@@ -965,7 +965,7 @@ class Store:
         if text is not None and not isinstance(text, str):
             raise StoreError("note text must be a string", code="invalid_input")
         path = self._record_path(self.notes_dir, run_id, "run")
-        self.notes_dir.mkdir(exist_ok=True)
+        self.notes_dir.mkdir(mode=0o700, exist_ok=True)
         # Two changes at once are applied one after the other, so neither is lost.
         with locking.hold(path.with_suffix(".lock")):
             current = self.load_note(run_id)
@@ -1188,7 +1188,7 @@ class Store:
                     if change or not self._unlocked_reads:
                         try:
                             lock_dir = self.state_dir / "log-locks"
-                            lock_dir.mkdir(exist_ok=True)
+                            lock_dir.mkdir(mode=0o700, exist_ok=True)
                             if lock_dir.resolve().parent != self.state_dir.resolve():
                                 raise StoreError("log lock directory escapes the state directory")
                             lock = locking.hold(lock_dir / f"{path.name}.lock", wait_limit=None)
@@ -1504,7 +1504,9 @@ class Store:
         try:
             # Creating the directory is the claim: of two racing initializers,
             # exactly one succeeds.
-            self.state_dir.mkdir(parents=True)
+            # Restrict access at creation. Leave existing ledgers and the
+            # project directory's own sharing settings alone.
+            self.state_dir.mkdir(mode=0o700, parents=True)
         except FileExistsError:
             raise StoreError(
                 f"cannot initialize: state directory already exists: {self.state_dir}"
@@ -1520,7 +1522,7 @@ class Store:
             self.attempts_dir,
             self.logs_dir,
         ):
-            directory.mkdir()
+            directory.mkdir(mode=0o700)
         self._save_ledger(ledger)
         self._save_pathway(pathway)
         return ledger, pathway
@@ -2069,7 +2071,7 @@ def _remove_file(path: Path) -> None:
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(
         dir=str(path.parent), prefix=f"{path.name}.", suffix=".tmp"
     )

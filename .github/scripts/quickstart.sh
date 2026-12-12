@@ -54,5 +54,14 @@ assert pair["command"]["changed"] is False
 assert pair["context"]["changed"] == ["files"]
 assert pair["output"]["stderr"]["changed"] is True
 PY
+minimal=$(ocura-oss run --minimal --json -- python -c "print(42)" | run_id)
+ocura-oss show "$minimal" --json --command > minimal.json
+python - <<'PY'
+import json
+
+run = json.load(open("minimal.json"))["run"]
+assert run["command"] == ["<masked>"] * 3
+assert run["outcome"] == "passed" and run["output_capture"] == "none"
+PY
 ocura-oss verify
 echo "quickstart passed in $work"

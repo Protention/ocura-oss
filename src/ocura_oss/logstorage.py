@@ -29,6 +29,11 @@ DEFAULT_MIN_BYTES = 1024 * 1024
 _CHUNK = 1024 * 1024
 
 
+def private_opener(path: str, flags: int) -> int:
+    """Request owner-only logs on POSIX, including in older ledgers."""
+    return os.open(path, flags, 0o600)
+
+
 class LogStorageError(Exception):
     """A log representation is missing, unsafe, unreadable, or inconsistent."""
 

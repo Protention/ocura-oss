@@ -35,9 +35,9 @@ class ObserveTestCase(unittest.TestCase):
         text = "\n".join([f'["{section}"]', *lines])
         (self.root / observe.FILE_NAME).write_text(text, "utf-8")
 
-    def run_train(self, *arguments, **options):
+    def run_train(self, *arguments, observe=True, **options):
         return ocura_oss.run(
-            [sys.executable, "train.py", *arguments], root=self.root, **options
+            [sys.executable, "train.py", *arguments], root=self.root, observe=observe, **options
         ).record
 
     def logs(self, record):
@@ -45,7 +45,9 @@ class ObserveTestCase(unittest.TestCase):
         return [read(record.id, stream=stream) for stream in ("stdout", "stderr")]
 
     def run_train_point(self):
-        return ocura_oss.run([sys.executable, "train.py"], root=self.root).branch_point.id
+        return ocura_oss.run(
+            [sys.executable, "train.py"], root=self.root, observe=True
+        ).branch_point.id
 
     def seen(self, record):
         """Return each observed value, or the reason there is none."""
@@ -55,11 +57,14 @@ class ObserveTestCase(unittest.TestCase):
         }
 
     def compared(self, source, child, **options):
-        baseline = ocura_oss.run([sys.executable, "train.py", *source], root=self.root)
+        baseline = ocura_oss.run(
+            [sys.executable, "train.py", *source], root=self.root, observe=True
+        )
         point = baseline.branch_point.id
         ocura_oss.run(
             [sys.executable, "train.py", *child],
             root=self.root,
+            observe=True,
             source_branch_point_id=point,
             reason="vary",
             **options,
@@ -127,9 +132,7 @@ class SourceTests(ObserveTestCase):
                 except SystemExit:
                     continue
             command = ("python", "train.py", *arguments)
-            value, _ = observe._from_command(
-                "arg", "--batch,-b", command, 1, (), {"--batch", "-b"}, "label"
-            )
+            value, _ = observe._from_command("arg", "--batch,-b", command, 1, (), {"--batch", "-b"})
             if value is not None:
                 recorded += 1
                 self.assertEqual(value, batch, arguments)
@@ -284,7 +287,7 @@ class ProgramTests(ObserveTestCase):
         (self.root / "train.py").write_text(body, "utf-8")
         self.map(f'x = "{source}"', section=launch[-1])
         command = [sys.executable, *launch, *arguments]
-        record = ocura_oss.run(command, root=self.root, **options).record
+        record = ocura_oss.run(command, root=self.root, observe=True, **options).record
         self.assertEqual(Store(self.root).load_run(record.id), record)
         item = record.observed["x"]
         return record, item.reason if item.value is None else (item.type, item.value)
@@ -395,7 +398,7 @@ class ProgramTests(ObserveTestCase):
         found = observe._unreported(self.root, embedded, 1, ())
         self.assertEqual(found, unread if os.name == "nt" else "")
         command = [sys.executable, "-m", "cProfile", "-o", "out", "train.py"]
-        seen = self.seen(ocura_oss.run(command, root=self.root).record)
+        seen = self.seen(ocura_oss.run(command, root=self.root, observe=True).record)
         self.assertEqual(seen, {"x": "Python does not run the script directly"})
 
     def test_argparse_results_are_reported_wherever_they_are_kept(self):
@@ -481,7 +484,7 @@ class ProgramTests(ObserveTestCase):
                 outputs = []
                 (self.root / "train.py").write_text(body, "utf-8")
                 (self.root / observe.FILE_NAME).unlink(missing_ok=True)
-                outputs.append(self.logs(self.run_train()))
+                outputs.append(self.logs(self.run_train(observe=False)))
                 for source, expected in (
                     ("env:A", (None, "\U0001f680")),
                     ("var:X", ("int", "1")),
@@ -552,7 +555,10 @@ class SectionTests(ObserveTestCase):
         self.map('batch = "arg:--batch"')
         for flags, mapped, captured in (
             (["--no-observe"], False, True),
-            (["--no-capture"], True, False),
+            ([], False, True),
+            (["--no-capture"], False, False),
+            (["--observe"], True, True),
+            (["--observe", "--no-capture"], True, False),
             (["--no-observe", "--no-capture"], False, False),
         ):
             with self.subTest(flags=flags), contextlib.redirect_stdout(io.StringIO()) as stdout:
@@ -573,12 +579,15 @@ class SectionTests(ObserveTestCase):
                 self.assertEqual(code, 0)
                 doc = json.loads(stdout.getvalue())
                 record = Store(self.root).load_run(doc["run_id"])
-                self.assertEqual("observed" in doc, mapped)
+                self.assertNotIn("observed", doc)
+                self.assertEqual("observation_counts" in doc, mapped)
+                if mapped:
+                    self.assertEqual(doc["observation_counts"], {"recorded": 1, "unavailable": 0})
                 self.assertEqual(record.observed is not None, mapped)
                 self.assertEqual(record.stdout_log is not None, captured)
 
     def test_a_section_applies_only_to_commands_that_name_it(self):
-        self.assertIsNone(self.run_train().observed)
+        self.assertIsNone(self.run_train(observe=False).observed)
         for section, token, applies in (
             ("train.py", "train.py", True),
             ("train.py", "./train.py", True),
@@ -639,13 +648,13 @@ class SectionTests(ObserveTestCase):
                 self.assertEqual(found, None if at is None else (section, at))
 
     def test_the_command_and_its_environment_do_not_depend_on_the_mapping(self):
-        def launched():
-            record = self.run_train("--batch", "8")
+        def launched(*, observe):
+            record = self.run_train("--batch", "8", observe=observe)
             return Store(self.root).read_verified_log(record.id), record.command
 
-        plain = launched()
+        plain = launched(observe=False)
         self.map('batch = "arg:--batch"')
-        self.assertEqual(launched(), plain)
+        self.assertEqual(launched(observe=True), plain)
 
 
 class ComparisonTests(ObserveTestCase):
@@ -669,7 +678,7 @@ class ComparisonTests(ObserveTestCase):
             records = [dataclasses.replace(record, observed={"x": item}) for item in observed]
             return model.observed_delta(*records).phrase()
 
-        record = self.run_train()
+        record = self.run_train(observe=False)
         text, file = model.Observed("arg:-x", "8"), model.Observed("file:c.toml:x", "8")
         typed = dataclasses.replace(file, type="str")
         for one, two, expected in (
@@ -701,6 +710,7 @@ class ComparisonTests(ObserveTestCase):
                 ocura_oss.run(
                     [sys.executable, "train.py"],
                     root=self.root,
+                    observe=True,
                     source_branch_point_id=point,
                     reason="r",
                     parameters={"x": label},
@@ -727,12 +737,15 @@ class ComparisonTests(ObserveTestCase):
 
     def test_compare_names_a_key_that_was_remapped(self):
         self.map('batch = "arg:--batch"')
-        baseline = ocura_oss.run([sys.executable, "train.py", "--batch", "2"], root=self.root)
+        baseline = ocura_oss.run(
+            [sys.executable, "train.py", "--batch", "2"], root=self.root, observe=True
+        )
         self.map('batch = "arg:-b"')
         point = baseline.branch_point.id
         ocura_oss.run(
             [sys.executable, "train.py", "-b", "2"],
             root=self.root,
+            observe=True,
             source_branch_point_id=point,
             reason="r",
         )
@@ -754,8 +767,13 @@ class ComparisonTests(ObserveTestCase):
         compared = output("compare")
         self.assertIn("observed: changed batch (2 -> 8)", compared)
         self.assertIn("label differs: batch=4, observed '8'", compared)
-        ran = json.loads(output("run", "--json", "--", sys.executable, "train.py", "--batch", "3"))
-        self.assertEqual(ran["observed"]["batch"]["value"], "3")
+        ran = json.loads(
+            output("run", "--observe", "--json", "--", sys.executable, "train.py", "--batch", "3")
+        )
+        self.assertNotIn("observed", ran)
+        self.assertEqual(ran["observation_counts"], {"recorded": 1, "unavailable": 1})
+        detail = json.loads(output("show", "--json", ran["run_id"]))
+        self.assertEqual(detail["run"]["observed"]["batch"]["value"], "3")
         shown = output("show", ran["run_id"])
         self.assertIn("observed: batch '3' (arg:--batch)", shown)
         self.assertIn("observed: lr not observed: not set (env:OBSERVE_GONE)", shown)
@@ -763,7 +781,7 @@ class ComparisonTests(ObserveTestCase):
         self.assertIn("runs not observed: 3", output("runs", "--observed", "lr=1"))
 
     def test_search_separates_missing_mappings_from_missing_readings_in_mixed_history(self):
-        self.run_train()  # Older history, with no mappings.
+        self.run_train(observe=False)  # Older history, with no mappings.
         self.map('batch = "arg:--batch"')
         self.run_train("--batch", "9")  # Known mismatch even though seed was not mapped.
         self.run_train("--batch", "8")

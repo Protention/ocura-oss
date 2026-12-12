@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -31,13 +32,15 @@ _OPTION = re.compile(r"-[^=\s]+")
 _NUMBER = re.compile(r"-\.?\d")
 _WORDS = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])")
 _SECRET = re.compile(
-    r"(token|secrets?|passwords?|passwd|passphrase|credentials?|apikey|auth)$|^(key|pass)$", re.I
+    r"(token|secrets?|passwords?|passwd|passphrase|credentials?|apikey|auth|authorization"
+    r"|cookies?)$|^(key|pass|dsn)$",
+    re.I,
 )
 _VERSION = re.compile(r"-(V:.+|[23][0-9.]*(-[0-9]+|-arm64)?)")
 _PYTHON = re.compile(r"(python[0-9.]*(w|t|d|_d|-dbg)?|py|pyw|pypy[0-9.]*)(\.exe)?", re.I)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Reading:
     """What was read before launch, and what the program is to report as it ends.
 
@@ -74,7 +77,51 @@ class Launch:
         return observed
 
 
-def capture(store: Store, command: Sequence[str], masked: Sequence[int]) -> Reading | None:
+def _sensitive(name: str) -> bool:
+    words = _WORDS.split(name)
+    return any(_SECRET.search(word) for word in words) or "".join(words).lower().endswith(
+        ("sessionid", "connectionstring", "databaseurl", "dburl")
+    )
+
+
+def _sources(name: str, entries: dict) -> dict[str, tuple[str, str]]:
+    """Check the entire section before copying the environment or reading a mapped file."""
+    sources = {}
+    for key, source in entries.items():
+        if model._PARAMETER_KEY_PATTERN.fullmatch(key) is None:
+            raise _invalid(f"[{name}] invalid parameter name")
+        label = f"[{name}] {key}"
+        match = _SOURCE.fullmatch(source) if isinstance(source, str) else None
+        if match is None or not source.isprintable():
+            raise _invalid(
+                f"{label}: expected arg:--NAME, flag:--NAME, env:NAME, file:PATH:KEY,"
+                " var:NAME, or argparse:NAME"
+            )
+        kind, allowed, target = match.groups()
+        if kind in ("arg", "flag"):
+            names = target.split(",")
+            if not all(_OPTION.fullmatch(option) for option in names):
+                raise _invalid(f"{label}: expected options such as --batch or --batch,-b")
+        else:
+            names = [target.rpartition(":")[2] if kind in ("file", "var") else target]
+        if kind == "var" and not _VARIABLE.fullmatch(target):
+            raise _invalid(f"{label}: write var:NAME or var:MODULE:NAME")
+        if not allowed and any(_sensitive(item) for item in (key, *names)):
+            raise _invalid(
+                f"{label} looks like a secret. Remove this mapping or use {kind}!:"
+                " only after checking that its value is safe to record"
+            )
+        sources[key] = (kind, target)
+    return sources
+
+
+def capture(
+    store: Store,
+    command: Sequence[str],
+    masked: Sequence[int],
+    *,
+    expected_sha256: str | None = None,
+) -> Reading | None:
     """Read the mapped values for *command*, or return None when no section names it.
 
     A mapping that cannot be understood, and a mapped file or key that does not exist,
@@ -82,17 +129,26 @@ def capture(store: Store, command: Sequence[str], masked: Sequence[int]) -> Read
     """
     root = store.root
     path = root / FILE_NAME
+    if expected_sha256 is not None and (
+        not isinstance(expected_sha256, str) or not re.fullmatch("[0-9a-fA-F]{64}", expected_sha256)
+    ):
+        raise _invalid("the expected SHA-256 must be 64 hexadecimal digits")
     try:
         data = path.read_bytes()
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise StoreError(f"cannot read {FILE_NAME}", code=classify_os_error(exc)) from exc
+    # Parse the same bytes we checked, even if the project file changes on disk.
+    if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256.lower():
+        raise _invalid("mapping file changed since review")
     sections = _parse(FILE_NAME, data)
     found = _section(sections, command)
     if found is None:
         return None
     name, start = found
+    if not name.isprintable():
+        raise _invalid("invalid script name")
     entries = sections[name]
     if not isinstance(entries, dict):
         raise _invalid(f"[{name}] must be a table")
@@ -106,35 +162,21 @@ def capture(store: Store, command: Sequence[str], masked: Sequence[int]) -> Read
             " them in this schema 3 ledger. Use --no-observe (Python: observe=False)"
             " to run without mappings, or use a schema 4 ledger."
         )
+    sources = _sources(name, entries)
     files: dict[str, object] = {}
     observed = {}
     pending = {}
     variables: Mapping[str, str] | None = None
-    if any(re.match("(env|var|argparse)!?:", str(source)) for source in entries.values()):
+    if any(kind in ("env", "var", "argparse") for kind, _ in sources.values()):
         variables = environment()
     unread = "the environment could not be read"
     options = {
-        name
-        for source in entries.values()
-        if isinstance(source, str) and re.match(r"(arg|flag)!?:", source)
-        for name in source.partition(":")[2].split(",")
+        option
+        for kind, target in sources.values()
+        if kind in ("arg", "flag")
+        for option in target.split(",")
     }
-    for key, source in entries.items():
-        if model._PARAMETER_KEY_PATTERN.fullmatch(key) is None:
-            raise _invalid(f"[{name}] {key}: invalid parameter name")
-        match = _SOURCE.fullmatch(source) if isinstance(source, str) else None
-        if match is None:
-            raise _invalid(
-                f"[{name}] {key}: expected arg:--NAME, flag:--NAME, env:NAME, file:PATH:KEY,"
-                " var:NAME, or argparse:NAME"
-            )
-        kind, allowed, target = match.groups()
-        words = _WORDS.split(target.rpartition(":")[2])
-        if not allowed and any(_SECRET.search(word) for word in words):
-            raise _invalid(
-                f"[{name}] {key}: {target} looks like a secret, and its value would be"
-                f" recorded; write {kind}!:{target} if it is not one"
-            )
+    for key, (kind, target) in sources.items():
         type_: str | None = None
         if kind == "env":
             value, reason = None, unread
@@ -143,8 +185,6 @@ def capture(store: Store, command: Sequence[str], masked: Sequence[int]) -> Read
         elif kind == "file":
             (type_, value), reason = _from_file(root, f"[{name}] {key}", target, files), ""
         elif kind in ("var", "argparse"):
-            if kind == "var" and not _VARIABLE.fullmatch(target):
-                raise _invalid(f"[{name}] {key}: write var:NAME or var:MODULE:NAME")
             value, reason = None, _unreported(root, command, start, masked)
             if not reason and variables is None:
                 reason = unread
@@ -152,11 +192,13 @@ def capture(store: Store, command: Sequence[str], masked: Sequence[int]) -> Read
                 reason = "the run was not finished"
                 pending[key] = (kind, target)
         else:
-            value, reason = _from_command(
-                kind, target, command, start, masked, options, f"[{name}] {key}"
-            )
+            value, reason = _from_command(kind, target, command, start, masked, options)
         if value is not None and not _startup.recordable(value):
             value, reason = None, "not text that can be recorded"
+        # The same input can also be in a file or the environment. Apply the
+        # Python reader's masking rule before writing the launch journal.
+        if value is not None and any(_startup.holds(value, command[i]) for i in masked):
+            type_, value, reason = None, None, "masked"
         observed[key] = model.Observed(
             source=f"{kind}:{target}",
             value=value,
@@ -320,7 +362,6 @@ def _from_command(
     start: int,
     masked: Sequence[int],
     options: set[str],
-    label: str,
 ) -> tuple[str | None, str]:
     """Read an option from the tokens after the script; the last one given wins.
 
@@ -328,8 +369,6 @@ def _from_command(
     parser would read as setting this option leaves the value unobserved.
     """
     names = target.split(",")
-    if not all(_OPTION.fullmatch(name) for name in names):
-        raise _invalid(f"{label}: {target} must name options, such as --batch or --batch,-b")
     end = len(command)
     if "--" in command[start:]:
         end = command.index("--", start)
@@ -481,8 +520,11 @@ def _parse(name: str, data: bytes) -> dict:
             value = tomllib.loads(text)
         else:
             raise StoreError(f"{name}: only .toml and .json can be read", code="invalid_input")
-    except (ValueError, RecursionError) as exc:  # Undecodable, or not valid TOML or JSON.
-        raise StoreError(f"cannot parse {name}: {exc}", code="invalid_input") from exc
+    except (ValueError, RecursionError) as exc:
+        # Parser messages can contain parts of the document, such as a duplicate table.
+        line = getattr(exc, "lineno", None)
+        where = f" at line {line}" if line else ""
+        raise StoreError(f"cannot parse {name}{where}", code="invalid_input") from None
     if not isinstance(value, dict):
         raise StoreError(f"{name} must hold an object", code="invalid_input")
     return value

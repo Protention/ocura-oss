@@ -57,7 +57,9 @@ def run(
     substitute: bool = False,
     context: bool = False,
     context_files: Iterable[os.PathLike[str] | str] = (),
-    observe: bool = True,
+    observe: bool = False,
+    observe_sha256: str | None = None,
+    minimal: bool = False,
 ) -> RunExecution:
     """Run a trusted local command and record terminal evidence.
 
@@ -65,7 +67,15 @@ def run(
     failure is represented by the returned run's outcome and does not raise
     an exception. Invalid state or input raises :class:`StoreError`.
 
-    Pass ``observe=False`` to skip the project's ``ocura-oss.toml`` entirely.
+    With ``minimal=True`` every command token is masked, capture and mirroring are
+    disabled, and only the default pathway without labels can be used. This excludes
+    context, substitution, new branches and observations. IDs, outcome, timing and
+    token count remain. The child still receives the complete command.
+
+    Pass ``observe=True`` to require a matching ``ocura-oss.toml`` section
+    and record its mapped values. Otherwise the file is skipped. With observation
+    enabled, ``observe_sha256`` checks the exact mapping bytes against a digest
+    supplied by the caller before any mapped values are read.
     Pass ``capture=False`` to retain no stdout or stderr; the run then records
     that it has no logs. *masked_arguments* lists zero-based positions in
     *command* whose values are replaced by a placeholder in every record. The
@@ -154,6 +164,8 @@ def run(
             context=context,
             context_files=context_files,
             observe_values=observe,
+            observe_sha256=observe_sha256,
+            minimal=minimal,
             create_pathway=create_child,
         )
     except StoreError as exc:

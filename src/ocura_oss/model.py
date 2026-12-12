@@ -388,8 +388,8 @@ class Pathway:
     created_at: str
     parent_pathway_id: str | None
     source_branch_point_id: str | None
-    reason: str
-    parameters: Mapping[str, str]
+    reason: str = field(repr=False)
+    parameters: Mapping[str, str] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -410,7 +410,7 @@ class Observed:
     """
 
     source: str
-    value: str | None
+    value: str | None = field(repr=False)
     reason: str | None = None
     type: str | None = None
 
@@ -508,7 +508,11 @@ class RunContext:
 
 @dataclass(frozen=True)
 class RunRecord:
-    """One recorded command attempt and its referenced output logs."""
+    """One recorded command attempt and its referenced output logs.
+
+    Keep user inputs out of automatic Python display. Explicit access and
+    serialization still expose the full record.
+    """
 
     id: str
     pathway_id: str
@@ -518,8 +522,8 @@ class RunRecord:
     outcome: Outcome
     return_code: int | None
     launch_error_category: str | None
-    declared_parameters: Mapping[str, str]
-    command: tuple[str, ...]
+    declared_parameters: Mapping[str, str] = field(repr=False)
+    command: tuple[str, ...] = field(repr=False)
     stdout_log: str | None
     stderr_log: str | None
     stdout_bytes: int | None
@@ -528,8 +532,8 @@ class RunRecord:
     stderr_sha256: str | None
     output_capture: OutputCapture = OutputCapture.FULL
     masked_arguments: tuple[int, ...] = ()
-    context: RunContext | None = None
-    observed: Mapping[str, Observed] | None = None
+    context: RunContext | None = field(default=None, repr=False)
+    observed: Mapping[str, Observed] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -543,14 +547,14 @@ class Attempt:
     pathway_id: str
     branch_point_id: str
     started_at: str
-    declared_parameters: Mapping[str, str]
-    command: tuple[str, ...]
+    declared_parameters: Mapping[str, str] = field(repr=False)
+    command: tuple[str, ...] = field(repr=False)
     stdout_log: str | None
     stderr_log: str | None
     output_capture: OutputCapture = OutputCapture.FULL
     masked_arguments: tuple[int, ...] = ()
-    context: RunContext | None = None
-    observed: Mapping[str, Observed] | None = None
+    context: RunContext | None = field(default=None, repr=False)
+    observed: Mapping[str, Observed] | None = field(default=None, repr=False)
 
     @property
     def run_id(self) -> str:
@@ -580,8 +584,8 @@ class Note:
 
     run_id: str
     updated_at: str
-    text: str
-    tags: tuple[str, ...]
+    text: str = field(repr=False)
+    tags: tuple[str, ...] = field(repr=False)
 
     @property
     def id(self) -> str:
@@ -1119,8 +1123,8 @@ class PathwaySummary:
     parent_pathway_id: str | None
     source_branch_point_id: str | None
     created_at: str
-    reason: str
-    parameters: Mapping[str, str]
+    reason: str = field(repr=False)
+    parameters: Mapping[str, str] = field(repr=False)
     has_terminal_evidence: bool
 
     def to_dict(self) -> dict:
@@ -1583,16 +1587,16 @@ class ChildComparison:
     """Comparison of one child pathway with its source run."""
 
     pathway_id: str
-    reason: str
+    reason: str = field(repr=False)
     source_branch_point_id: str
-    parameters: ParameterDelta
+    parameters: ParameterDelta = field(repr=False)
     source_run: RunSummary
     child_run: RunSummary | None
-    run_parameters: ParameterDelta | None
+    run_parameters: ParameterDelta | None = field(repr=False)
     missing_evidence: bool
-    command: CommandDelta | None = None
-    context: ContextDelta | None = None
-    observed: ObservedDelta | None = None
+    command: CommandDelta | None = field(default=None, repr=False)
+    context: ContextDelta | None = field(default=None, repr=False)
+    observed: ObservedDelta | None = field(default=None, repr=False)
     output: Mapping[str, StreamDelta] | None = None
 
     def to_dict(self, *, include_command: bool = False) -> dict:

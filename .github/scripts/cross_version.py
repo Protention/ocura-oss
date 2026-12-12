@@ -34,11 +34,11 @@ def schemas(root: Path) -> set[int]:
     }
 
 
-def interrupt_recording(root: Path, command: list[str]) -> Path:
-    """Leave the real journal and logs after launch, just before saving the run."""
+def interrupt_recording(root: Path, command: list[str], *, minimal: bool) -> Path:
+    """Leave the real journal after launch, just before saving the run."""
     with patch.object(Store, "_save_run", side_effect=KeyboardInterrupt):
         try:
-            run(command, root=root)
+            run(command, root=root, minimal=minimal, observe=not minimal)
         except KeyboardInterrupt:
             pass
         else:
@@ -80,10 +80,14 @@ def main(release: str) -> None:
             workload = ["--", sys.executable, "-c", f"print({value})"]
             return result(version, "run", *origin, *workload)
 
-        def check(version: tuple[str, ...], runs: list[dict]) -> None:
+        def check(
+            version: tuple[str, ...], runs: list[dict], *, minimal: tuple[str, ...] = ()
+        ) -> None:
             assert result(version, "verify")["status"] == "ok"
             listed = [item["id"] for item in result(version, "runs", "--all")["runs"]]
-            assert listed == [item["run_id"] for item in runs], listed
+            assert [key for key in listed if key in minimal] == list(minimal), listed
+            logged = [key for key in listed if key not in minimal]
+            assert logged == [item["run_id"] for item in runs], listed
             for value, item in enumerate(runs, 1):
                 assert text(version, "logs", item["run_id"]).split() == [str(value)]
 
@@ -114,7 +118,7 @@ def main(release: str) -> None:
         command = [sys.executable, "train.py", "--batch", "8"]
         if written == {3}:
             refused = subprocess.run(
-                [*new, "run", "--json-errors", "--", *command],
+                [*new, "run", "--json-errors", "--observe", "--", *command],
                 cwd=root,
                 env=ENVIRONMENT,
                 text=True,
@@ -124,18 +128,34 @@ def main(release: str) -> None:
             assert refused.returncode == 2 and "--no-observe" in refused.stderr, refused
             assert json.loads(refused.stdout)["error"]["execution"] == "not_started"
         runs.append(result(new, "run", "--no-observe", "--", *command))
-        assert "observed" not in runs[-1] and schemas(root) == written
+        assert "observation_counts" not in runs[-1] and schemas(root) == written
         check(old, runs)
+
+        # The earlier release must read and recover minimal attempts without
+        # seeing the command text, creating output logs or upgrading history.
+        quiet = result(new, "run", "--minimal", "--", *command)
+        pending = interrupt_recording(root, command, minimal=True)
+        assert "train.py" not in pending.read_text("utf-8")
+        result(old, "recover")
+        assert not pending.exists()
+        for run_id, status in ((quiet["run_id"], "passed"), (pending.stem, "abandoned")):
+            saved = result(old, "show", run_id, "--command")["run"]
+            assert saved["outcome"] == status
+            assert saved["command"] == ["<masked>"] * len(command)
+            assert saved["output_capture"] == "none" and saved["stdout_log"] is None
+            assert saved["stderr_log"] is None
+        assert schemas(root) == written
+        assert result(old, "verify")["status"] == result(new, "verify")["status"] == "ok"
 
         # Upgrading keeps every run and its ID, and leaves all records in one schema.
         text(new, "settings", "upgrade=overwrite")
         runs.append(record(new, runs[-1], "5"))
-        check(new, runs)
+        check(new, runs, minimal=(quiet["run_id"], pending.stem))
         assert len(schemas(root)) == 1, schemas(root)
         assert result(new, "show", runs[0]["run_id"])["note"]["text"] == "kept"
 
         # An older reader must not turn a mapped attempt into a run without its values.
-        attempt = interrupt_recording(root, command)
+        attempt = interrupt_recording(root, command, minimal=False)
         journal = attempt.read_bytes()
         recovery = subprocess.run(
             [*old, "recover"],

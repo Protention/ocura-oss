@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain
 from typing import BinaryIO
 
 from ocura_oss import logstorage, model, observe, supervise
@@ -67,7 +68,9 @@ def run_command(
     substitute: bool = False,
     context: bool = False,
     context_files: Iterable[os.PathLike[str] | str] = (),
-    observe_values: bool = True,
+    observe_values: bool = False,
+    observe_sha256: str | None = None,
+    minimal: bool = False,
     create_pathway: Callable[[], model.Pathway] | None = None,
     now: Callable[[], datetime.datetime] | None = None,
     monotonic: Callable[[], float] | None = None,
@@ -78,7 +81,9 @@ def run_command(
     caller's inherited environment. No environment keys or values are
     serialized into records, except variables the project maps in
     ``ocura-oss.toml``, as :mod:`ocura_oss.observe` describes. Pass
-    ``observe_values=False`` to skip that file and all its mappings.
+    ``observe_values=True`` to require a mapping and record its values.
+    By default the file is skipped. A minimal run masks all tokens and
+    disables capture and mirroring before the attempt is journaled.
 
     When ``mirror`` is true the command's stdout/stderr are echoed to the
     terminal. When ``capture`` is false no output is retained and the run
@@ -115,8 +120,12 @@ def run_command(
         _validate_compression_min_bytes(compression_min_bytes)
         if not isinstance(compress, bool):
             raise StoreError("compress must be a boolean", code="invalid_input")
+        if not isinstance(minimal, bool):
+            raise StoreError("minimal must be a boolean", code="invalid_input")
         if not isinstance(observe_values, bool):
             raise StoreError("observe must be a boolean", code="invalid_input")
+        if observe_sha256 is not None and not observe_values:
+            raise StoreError("a mapping digest requires --observe", code="invalid_input")
         if isinstance(argv, (str, bytes)):
             raise StoreError(
                 "command must be a sequence of argument tokens, not a string", code="invalid_input"
@@ -132,14 +141,45 @@ def run_command(
         declared = model.validate_parameters(declared_parameters)
         pathway = store.load_pathway(pathway_id)
         parameters = {**pathway.parameters, **declared}
+        if minimal:
+            if (
+                parameters
+                or create_pathway is not None
+                or pathway_id != store.load_ledger().default_pathway_id
+                or substitute
+                or context
+                or observe_values
+                or any(True for _ in context_files)
+            ):
+                raise StoreError(
+                    "minimal recording needs an unlabeled default pathway without a branch,"
+                    " substitution, context or observations",
+                    code="invalid_input",
+                )
+            # Still validate explicitly supplied positions, even in minimal mode.
+            masked_arguments = chain(masked_arguments, range(len(tokens)))
+            capture = mirror = False
         try:
             if substitute:
                 tokens, _used = model.substitute_parameters(tokens, parameters)
             recorded_command, masked = model.mask_command(tokens, masked_arguments)
         except model.ValidationError as exc:
             raise StoreError(str(exc), code="invalid_input") from exc
-        run_context = capture_context(store.root, environment=context, files=context_files)
-        reading = observe.capture(store, tokens, masked) if observe_values else None
+        reading = (
+            observe.capture(store, tokens, masked, expected_sha256=observe_sha256)
+            if observe_values
+            else None
+        )
+        if observe_values and reading is None:
+            raise StoreError(
+                "observation requested but no matching nonempty section in ocura-oss.toml",
+                code="invalid_input",
+            )
+        run_context = (
+            None
+            if minimal
+            else capture_context(store.root, environment=context, files=context_files)
+        )
         if create_pathway is not None:
             pathway = create_pathway()
             ids["pathway_id"] = pathway.id
@@ -178,14 +218,19 @@ def run_command(
             stderr_handle: BinaryIO | None = None
             if capture:
                 try:
-                    stdout_handle = logs.enter_context(open(stdout_path, "wb"))
-                    stderr_handle = logs.enter_context(open(stderr_path, "wb"))
+                    stdout_handle = logs.enter_context(
+                        open(stdout_path, "xb", opener=logstorage.private_opener)
+                    )
+                    stderr_handle = logs.enter_context(
+                        open(stderr_path, "xb", opener=logstorage.private_opener)
+                    )
                 except OSError as exc:
-                    # Nothing was launched, so there is no attempt to leave behind.
+                    # Only the first open could have succeeded. Never remove
+                    # another file that prevented either exclusive create.
                     logs.close()
-                    for path in (stdout_path, stderr_path):
+                    if stdout_handle is not None:
                         with contextlib.suppress(OSError):
-                            path.unlink(missing_ok=True)
+                            stdout_path.unlink(missing_ok=True)
                     store._remove_attempt(attempt.id)
                     detail = exc.strerror or exc.__class__.__name__
                     raise StoreError(

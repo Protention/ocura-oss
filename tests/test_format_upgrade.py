@@ -101,7 +101,9 @@ class OlderLedgerTests(unittest.TestCase):
             mock.patch("ocura_oss.runner._execute", side_effect=AssertionError("launched")),
             self.assertRaisesRegex(StoreError, "--no-observe") as raised,
         ):
-            ocura_oss.run(command, root=self.root, source_branch_point_id=point, reason="vary")
+            ocura_oss.run(
+                command, root=self.root, source_branch_point_id=point, reason="vary", observe=True
+            )
         self.assertEqual(raised.exception.execution, "not_started")
         self.assertEqual(self.files(), before)
 
@@ -111,7 +113,7 @@ class OlderLedgerTests(unittest.TestCase):
         self.assertEqual(self.formats(), {3})
 
         self.store.set_setting("upgrade", "overwrite")
-        recorded = ocura_oss.run(command, root=self.root)
+        recorded = ocura_oss.run(command, root=self.root, observe=True)
         self.assertEqual(recorded.record.observed["batch"].value, "8")
         self.assertEqual(self.formats(), {4})
         self.assertTrue(self.store.verify_state().ok)
