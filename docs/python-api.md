@@ -2,7 +2,7 @@
 
 Version 0.9.0.
 
-**`compare_runs` and the `observe` argument require the checkout build.**
+**`compare_runs`, `minimal`, `observe` and `observe_sha256` require the checkout build.**
 For the PyPI release, see the [0.9.0 Python API](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/python-api.md).
 
 Version 0.7 adds opt-in compression, storage metadata, and conversion
@@ -151,7 +151,9 @@ run(
     substitute: bool = False,
     context: bool = False,
     context_files: Iterable[os.PathLike[str] | str] = (),
-    observe: bool = True,
+    observe: bool = False,
+    observe_sha256: str | None = None,
+    minimal: bool = False,
 ) -> RunExecution
 ```
 
@@ -175,7 +177,9 @@ Run one trusted local command and record terminal evidence.
 | `substitute` | boolean | `False` | Replace `{KEY}` in command tokens with the value the run records for that key |
 | `context` | boolean | `False` | Record the platform and the git revision and dirty state at launch |
 | `context_files` | iterable of paths | `()` | Files whose size and SHA-256 are recorded at launch; relative paths are resolved against the project root |
-| `observe` | boolean | `True` | Apply project mappings in a schema 4 ledger. `False` skips `ocura-oss.toml` entirely, independently of `capture` |
+| `observe` | boolean | `False` | Enable project mappings on a schema 4 ledger. Requires a matching nonempty section. By default the mapping file is skipped, independently of `capture` |
+| `observe_sha256` | string or `None` | `None` | With `observe=True` require the reviewed SHA-256 of the exact mapping file before parsing it |
+| `minimal` | boolean | `False` | On the unlabeled default pathway, mask every command token and disable `capture` and `mirror` even if requested. Reject branching, labels, substitution, context and observations |
 
 #### Returns
 
@@ -193,7 +197,7 @@ Run one trusted local command and record terminal evidence.
 A `StoreError` for invalid parameter data or an operating-system failure is also a
 `ValidationError` or `OSError`, the type `run()` raised for it before.
 
-If a mapping applies on a schema 3 ledger, `run` raises `StoreError` before
+If observations are requested on a schema 3 ledger, `run` raises `StoreError` before
 creating a child or launching the workload. Use `observe=False` to keep working
 with an older reader. See [recovery across releases](state-and-verification.md#earlier-releases).
 
@@ -229,9 +233,13 @@ execution failure can leave the child pathway in place, even with no run recorde
 imply that no child was created. Repeating the combined call creates another
 child; no automatic retry occurs. See [recovery guidance](automation.md#handle-uncertain-execution-without-duplicate-work).
 
-The child runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment, while the inherited environment remains outside recorded state.
+The child runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. With `observe=True`, mapped environment values can enter the record even if `capture=False`.
 
-Stdout and stderr are stored separately under `.ocura-oss/logs/`. With `capture=False`, no log files are written: the returned run record has `output_capture` set to `OutputCapture.NONE` and `None` in its six log fields, and `mirror=True` still streams the output.
+Stdout and stderr are stored separately under `.ocura-oss/logs/` by default. With `capture=False`, the record has `output_capture` set to `OutputCapture.NONE` and `None` in its six log fields. `mirror=True` still streams the output. With `minimal=True`, both capture and mirroring are disabled, even if requested.
+
+`repr(run(...))` omits command tokens, labels, observations and launch context.
+The fields on `result.record` still expose what was saved. Treat explicit
+inspection and serialization as sensitive, including in notebooks.
 
 Logs stay raw by default. With `compress=True`, or with the project's
 [`compress` setting](cli.md#settings) `on` and `compress` left as `None`, each captured log of at least
@@ -1371,7 +1379,7 @@ One recorded command attempt and its referenced output logs.
 | `output_capture` | `OutputCapture` | Whether stdout and stderr were retained as logs |
 | `masked_arguments` | tuple of integers | Ascending positions in `command` that hold the masked placeholder |
 | `context` | `RunContext` or None | Launch context, when it was requested |
-| `observed` | mapping of string to `Observed`, or None | Values the project mapped, when a section named the command's script |
+| `observed` | mapping of string to `Observed`, or None | Values and reasons from the requested mapping, or None when observation was off |
 
 Outcome, return code, and launch category must satisfy the invariants described by `run()`. An abandoned run record carries neither a return code nor a launch category.
 
@@ -1414,7 +1422,7 @@ One run that has started and is not yet finalized, as returned by `Store.list_at
 | `output_capture` | `OutputCapture` | Whether stdout and stderr are being retained as logs |
 | `masked_arguments` | tuple of integers | Ascending positions in `command` that hold the masked placeholder |
 | `context` | `RunContext` or None | Launch context, when it was requested |
-| `observed` | mapping of string to `Observed`, or None | Values the project mapped, when a section named the command's script |
+| `observed` | mapping of string to `Observed`, or None | Values and reasons from the requested mapping at launch, or None when observation was off |
 
 An attempt has no outcome, byte counts, or digests: its logs may still be growing.
 

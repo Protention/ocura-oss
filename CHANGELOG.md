@@ -21,16 +21,26 @@ This file records user-visible changes to Ocura OSS.
   command, such as `batch=4` on a run that used `--batch 8`. Arguments stay out of the
   output unless `--command` is given, and the MCP `compare` tool takes `command` too.
   Stored records are unchanged, so this works on runs already recorded.
-- Add observed values. An `ocura-oss.toml` in the project root maps a script's values to
-  its arguments (`arg:`, `flag:`), a TOML or JSON file (`file:`), or the environment
-  (`env:`). Each run of that script records what was there at launch, apart from its
-  labels; `run` and `show` print it, and `compare` reports changes and any label that
-  contradicts one. Nothing is read without the file. The record gains an optional
-  `observed` field that 0.9 ignores on completed runs.
-- Skip project mappings with `run --no-observe` or Python `run(..., observe=False)`.
-  This works independently of output capture. Require a reader that preserves
-  observations to recover mapped attempts. A schema 3 ledger shared with 0.8
-  still supports unmapped runs and `--no-observe`. Mapped runs require schema 4.
+- Add `run --minimal` and Python `minimal=True` on the unlabeled default
+  pathway. Keep the outcome, timing, identifiers and token count while masking
+  every token and skipping child output recording and streaming.
+- Request private access when creating state directories, logs and the search
+  index. Existing permissions are preserved. See [platform limits](SECURITY.md#check-access-and-retention).
+- Omit command arguments, labels and observed values from the default Python
+  display of a run. Saved details remain accessible through its fields.
+- Escape control characters in reasons, labels and notes in terminal reports.
+  JSON, records and command output retain their original content.
+- Add project readings from arguments, flags, TOML, JSON and the environment.
+  Use `run --observe` or Python `observe=True` after reviewing `ocura-oss.toml`.
+  The file is skipped by default. A request needs a nonempty matching section.
+  To detect mapping changes in automation, supply a reviewed `--observe-sha256`
+  digest or `observe_sha256` in Python. The run summary reports counts.
+  Detailed views can return stored values even when log capture is off.
+  Check for sensitive names before reading sources and withhold readings
+  that appear to copy a masked argument. Masking leaves captured output intact.
+- Require a reader that understands observations to recover a mapped attempt.
+  Observations require schema 4. Ordinary runs can still share a schema 3 ledger
+  with 0.8. Version 0.9 ignores observations in completed runs.
 - Observe the values a Python program held: a module variable (`var:`), or what
   `argparse` returned (`argparse:`). The program reports them as it exits, and only
   the process that was launched is believed. Its scripts need no changes, and its

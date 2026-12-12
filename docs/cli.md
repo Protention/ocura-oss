@@ -2,7 +2,7 @@
 
 Version 0.9.0.
 
-**Comparing two run IDs and `run --no-observe` require the checkout build.**
+**Comparing two run IDs, minimal recording and project observations require the checkout build.**
 For the PyPI release, see the [0.9.0 command reference](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/cli.md).
 
 Version 0.7 adds opt-in compression and the `logs`, `compress`, and
@@ -132,12 +132,17 @@ See the [fresh caller workflow](automation.md#revisiting-an-experiment).
 
 ### Summary data
 
-Default summaries and listing output omit command arguments, environment values, and log contents, apart from [observed values](state-and-verification.md#observed-values) the project maps. `run` streams child output unless `--quiet` or `--json` is present, so streamed output is separate from the final summary.
+The `run` summary leaves out command tokens, output and [observed values](state-and-verification.md#observed-values). Child output streams to the terminal by default. Use `--quiet` or `--json` to suppress streaming. The `show` command and branch comparisons can reveal saved values.
+
+Text reports escape control characters in reasons, labels and notes to keep each
+entry on one line. JSON retains the original text when decoded. Streamed command
+output and raw logs can contain terminal control sequences. Only display output
+from workloads you trust.
 
 `logs ID` explicitly reads log contents as verified original bytes. Its `--info`
 and `--json` modes emit metadata only.
 
-Raw run records retain command arguments, and log files retain command output. Keep secrets out of command arguments, declared parameters, branch reasons, and output. When a run cannot avoid one, `run --mask-arg` keeps a command token out of the records and `run --no-capture` keeps output off disk; see [keeping sensitive values out of records](state-and-verification.md#keeping-sensitive-values-out-of-records).
+Ordinary runs save arguments and output. Keep secrets out of arguments, labels, reasons, notes and output. When you only need the outcome and timing, use `run --minimal`. See [keeping sensitive values out of records](state-and-verification.md#keeping-sensitive-values-out-of-records).
 
 ## `init`
 
@@ -190,7 +195,8 @@ Run one trusted local command and record terminal evidence.
 ```text
 ocura-oss run [--root PATH] [--pathway ID | --from BRANCH_POINT_ID --reason TEXT]
               [--param KEY=VALUE] [--quiet] [--json] [--json-errors]
-              [--no-capture] [--no-observe] [--mask-arg POSITION] [--substitute]
+              [--minimal] [--no-capture] [--mask-arg POSITION] [--substitute]
+              [--observe | --no-observe] [--observe-sha256 DIGEST]
               [--compress | --no-compress] [--compress-min-bytes N]
               [--context] [--context-file PATH] -- COMMAND...
 ```
@@ -206,11 +212,14 @@ The `--` separator is required. Ocura OSS options belong before it. Every token 
 | `--from BRANCH_POINT_ID` | branch point ID or unique prefix | none | Create a child from this verified source and run there; requires `--reason` |
 | `--reason TEXT` | string | none | Nonblank explanation stored on the new child pathway; requires `--from` |
 | `--param KEY=VALUE` | string pair | none | Override or add a label for this run; with `--from`, set the new child pathway's labels instead; repeatable |
-| `--quiet` | flag | false | Retain output without mirroring it to the terminal |
-| `--json` | flag | false | Emit one result as JSON; retain child output in logs without streaming |
+| `--quiet` | flag | false | Suppress terminal streaming without changing output retention |
+| `--json` | flag | false | Emit one result as JSON and suppress terminal streaming without changing log retention |
 | `--json-errors` | flag | false | Emit JSON results and structured errors with execution state and known IDs |
 | `--no-capture` | flag | false | Retain no stdout or stderr. Mapped values can still be recorded |
-| `--no-observe` | flag | false | Skip `ocura-oss.toml` and its mappings for this run. Other recording options still apply |
+| `--minimal` | flag | false | Mask all tokens and disable output logs and streaming on the unlabeled default pathway |
+| `--observe` | flag | false | Require a matching section and record its values even when output capture is off |
+| `--no-observe` | flag | default | Skip `ocura-oss.toml` entirely |
+| `--observe-sha256 DIGEST` | hex | none | Require `--observe` and check the mapping file against a reviewed digest |
 | `--compress`, `--no-compress` | flag | the project's [`compress` setting](#settings) | Store this run's captured logs as gzip after finalization when that saves at least 10%, or keep them raw |
 | `--compress-min-bytes N` | nonnegative integer | `1048576` | Minimum original log size to compress; implies `--compress` |
 | `--mask-arg POSITION` | integer | none | Record `<masked>` in place of the `COMMAND` token at this zero-based position; repeatable |
@@ -255,15 +264,15 @@ a variation before executing it.
 
 #### Execution
 
-The command runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. Environment keys and values are not serialized, except variables mapped as [observed values](state-and-verification.md#observed-values). With a mapping, the result includes `observed`.
+The command runs with `shell=False` in the project root and inherits the invoking process environment. The recorder skips `ocura-oss.toml` unless you request `--observe`.
 
-Review `ocura-oss.toml` in the project root before running a command. To skip it
-entirely, even if it is invalid, use `run --no-observe`. Combine this with
-`--no-capture` to decline both mappings and output logs. The command arguments,
-declared labels, reason and any requested launch context are still recorded.
-A matched mapping requires a schema 4 ledger for [safe recovery](state-and-verification.md#earlier-releases).
+`--minimal` records identifiers, timing, status and one masked placeholder per token. It turns off output streaming and recording. It rejects labels, child branches, other pathways, substitution, context and observations. It cannot limit what the program does with its arguments or environment.
 
-Stdout and stderr are captured as separate files under `.ocura-oss/logs/`. Unless `--quiet` or `--json` is present, the same bytes are also streamed to the terminal as the command writes them. A command that buffers its own output when it is not writing to a terminal appears late: Python does this for `print()`, so run it as `python -u` or set `PYTHONUNBUFFERED=1`.
+With `--observe`, review all [sources](state-and-verification.md#observed-values) first. A missing, empty or unmatched mapping stops the run before launch. Mapping requires [schema 4](state-and-verification.md#earlier-releases). The JSON result reports `observation_counts` with `recorded` and `unavailable`. Read `show RUN_ID --json` to access `run.observed`. A connected MCP client can retrieve those values.
+
+For automation, pass `--observe --observe-sha256 DIGEST` with the SHA-256 of the exact mapping file you reviewed, stored separately. A byte change, even a change of line endings, stops the request before parsing the file. Computing the digest automatically from the current checkout on every run defeats this check. The digest covers the mapping file alone. It does not cover the values, scripts or referenced files.
+
+By default, stdout and stderr are captured as separate files under `.ocura-oss/logs/` and streamed to the terminal. Any of `--quiet`, `--json`, `--json-errors` and `--minimal` suppresses streaming. For immediate output when Python buffers `print()`, run `python -u` or set `PYTHONUNBUFFERED=1`.
 
 Captured logs stay raw unless `--compress` or `--compress-min-bytes N` is given, or
 the project's [`compress` setting](#settings) is `on`; `--no-compress` keeps one
@@ -274,7 +283,7 @@ logs remain raw. No older runs are scanned. Compression errors emit storage
 warnings on stderr without changing the command's recorded outcome. See
 [log compression](autocompression.md) for costs and compatibility.
 
-With `--no-capture`, no log files are written. Output still streams to the terminal unless `--quiet` or `--json` is present, and is otherwise discarded.
+`--no-capture` skips the logs. Output still streams to the terminal unless you also suppress streaming.
 
 `--mask-arg POSITION` counts `COMMAND` tokens from zero, so position 0 is the executable. The command receives the real token; the attempt and run records store `<masked>` there and list the position. Masking does not alter output, so a command that prints the value still writes it to a captured log. A position outside `COMMAND` is rejected before anything runs.
 
@@ -285,16 +294,16 @@ With `--substitute`, each `{KEY}` in a `COMMAND` token is replaced by that param
 One run produces:
 
 - one run record containing timing, outcome, the pathway's and the run's declared parameters, command arguments, and log metadata
-- one stdout log and one stderr log, unless `--no-capture` is present
+- one stdout log and one stderr log, unless `--no-capture` or `--minimal` is present
 - one branchable terminal branch point
 
 The attempt is journaled under `.ocura-oss/attempts/` before the command launches, and that entry is removed once the run record and branch point are written.
 
-A passing command records `passed`. A nonzero return code records `failed`. A launch error records `launch_failed`. The first Ctrl+C stops the command and records `interrupted` with partial output retained. So does a request to stop the `run` process: `SIGTERM` or `SIGHUP` on Linux and macOS, Ctrl+Break on Windows. A second Ctrl+C exits immediately; so does a killed `run` process. Either leaves the attempt unfinished until [`recover`](#recover) closes it as `abandoned`. The operating system then ends the command on Windows and Linux; on macOS the command keeps running. See [when the recorder stops](state-and-verification.md#when-the-recorder-stops).
+A passing command records `passed`. A nonzero return code records `failed`. A launch error records `launch_failed`. The first Ctrl+C stops the command and records `interrupted`, retaining any captured output. A request to stop the `run` process does the same (`SIGTERM` or `SIGHUP` on Linux and macOS, Ctrl+Break on Windows). A second Ctrl+C or a killed `run` process leaves the attempt unfinished until [`recover`](#recover) closes it as `abandoned`. The operating system ends the command on Windows and Linux. On macOS the command keeps running. See [when the recorder stops](state-and-verification.md#when-the-recorder-stops).
 
 #### Text output
 
-The final text summary includes the run record, branch point, pathway, outcome, duration, log paths, and the return code or launch category when available. With `--no-capture`, it states `output: not captured` in place of the log paths. It does not repeat command arguments or parameter values; `pathways` lists a pathway's parameters and `compare` lists what each run recorded.
+The final text summary includes run, branch point and pathway IDs, outcome, duration, log paths, and the return code or launch category when available. Without logs it states `output: not captured`. With `--observe` it shows how many values were recorded and how many were unavailable. Use `show RUN_ID` to inspect details privately.
 
 The run summary prints each log's current file. The run record keeps the logical
 path, which never changes; compressed physical storage appends `.gz`. Use `logs ID`
@@ -312,7 +321,8 @@ The text summary includes a read command.
 | `duration_seconds` | number | Recorded elapsed command time |
 | `return_code` | integer or null | Child exit status when available |
 | `launch_error_category` | string or null | Error category or `interrupted` |
-| `output_capture` | string | `full`, or `none` when `--no-capture` was used |
+| `output_capture` | string | `full`, or `none` with `--no-capture` or `--minimal` |
+| `observation_counts` | object, optional | With `--observe`, counts of `recorded` and `unavailable` readings |
 | `stdout_log` | string or null | Project-relative recorded stdout log path; null without capture. A compressed log is not at this path, so open files through `log_files` |
 | `stderr_log` | string or null | Project-relative recorded stderr log path; null without capture. A compressed log is not at this path, so open files through `log_files` |
 | `log_files` | object | Each captured stream's current file: the recorded path, plus `.gz` when stored as gzip; empty without capture or when lookup fails |
@@ -355,10 +365,16 @@ Record the revision, the platform, and the digest of a lock file with the run:
 ocura-oss run --context --context-file requirements.lock -- python train.py
 ```
 
-Keep a token out of the records and its output off disk. Position 3 is the value after `--token`:
+Keep the result without retaining command text or output on the default pathway.
 
 ```console
-ocura-oss run --no-capture --mask-arg 3 -- python upload.py --token <value>
+ocura-oss run --minimal -- python check.py
+```
+
+Keep the rest of the command, mask the value after `--sample` at position 3 and skip both logs and streaming.
+
+```console
+ocura-oss run --mask-arg 3 --no-capture --quiet -- python check.py --sample trial-a
 ```
 
 ## Stable archives

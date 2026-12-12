@@ -2,7 +2,7 @@
 
 Version 0.9.0.
 
-**Direct comparisons by run ID require the checkout build.**
+**Direct comparisons by run ID, minimal recording and project mappings require the checkout build.**
 For the PyPI release, see the [0.9.0 automation guide](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/automation.md).
 
 Version 0.8 renamed stored IDs and JSON keys; the [naming guide](naming-migration.md)
@@ -16,6 +16,39 @@ An agent whose client speaks the Model Context Protocol can also read the ledger
 through [`ocura-oss mcp`](cli.md#mcp), which offers `runs`, `show`, `logs`, `compare`,
 `verify`, and `attempts` as tools, and keep a run's [note and tags](cli.md#note-and-tag)
 with `note` and `tag`. Recording still goes through the commands below.
+
+## Decide what a job may save
+
+In an initialized project, choose the least detail the job needs. Ordinary
+runs save arguments and output. `--json-errors` keeps child output out of the
+response but still saves logs by default.
+
+For a status check on the unlabeled default pathway, mask the entire command
+and skip logs, streaming, labels, context and observations.
+
+```console
+ocura-oss run --minimal --json-errors -- python check.py
+```
+
+When a job needs mapped values, review the matching `ocura-oss.toml` section,
+including any `!` overrides. Replace `DIGEST` below with the SHA-256 of the
+reviewed file from separately controlled configuration. Recomputing it from
+the current checkout on every invocation defeats the check.
+
+```console
+ocura-oss run --observe --observe-sha256 DIGEST --no-capture --json-errors -- python train.py
+```
+
+With this command, arguments and mapped values remain on disk. A changed file
+or missing section stops the job before launch. An unavailable reading within
+a valid section can still accompany a successful command. Check
+`observation_counts.unavailable` before relying on the result. The digest
+covers neither the workload nor its inputs.
+
+Treat `show`, `logs` and branch comparisons as potential disclosures to the
+caller, including through MCP. `--archive` still permits reads. If an agent
+only needs a comparison, consider sharing the reviewed two-ID summary
+without `--command`. Check even the names and IDs before sharing.
 
 ## Command workflow
 

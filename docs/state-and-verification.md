@@ -2,7 +2,7 @@
 
 Version 0.9.0.
 
-**Observation mappings and the recovery rules for them require the checkout build.**
+**Minimal recording, observation mappings and the recovery rules for them require the checkout build.**
 For the PyPI release, see the [0.9.0 state and verification guide](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/state-and-verification.md).
 
 Ocura OSS stores records and command output under `.ocura-oss/` in one project directory. It does not use a service or a global project index.
@@ -47,6 +47,14 @@ New ledgers contain a `.gitignore` with the pattern `*`. This keeps an ordinary
 project's ignore rules and existing ledgers alone. For an older ledger, add
 `.ocura-oss/` to your project's ignore rules. Review anything already tracked by
 Git or included in backups. The ignore file is outside verification and the manifest.
+
+Keep the ledger in a private project directory. On POSIX the checkout build
+requests `0700` for new state directories and `0600` for new records, logs
+and the optional SQLite index. If an existing index permits group or other
+access, observed-value lookups scan records instead of adding values to that
+index. This preserves existing permissions and leaves earlier copies in place.
+On Windows, check directory and inherited file permissions, especially on
+older Python patch releases. See [access and retention](../SECURITY.md#check-access-and-retention).
 
 `attempts/` holds one entry for each run that has started and is not yet finalized. It is empty when nothing is running and nothing was abandoned.
 
@@ -425,7 +433,7 @@ The `context` field is absent from a record written without these options.
 
 ### Observed values
 
-A project can say where its values live in `ocura-oss.toml`, in the project root. Each section names a script, and each entry maps a parameter name to a source:
+The recorder skips `ocura-oss.toml` in the project root unless the caller selects `--observe` or `observe=True`. Review each source first. Each section names a script, and each entry maps a parameter name to a source:
 
 ```toml
 ["train.py"]
@@ -449,21 +457,33 @@ epochs = "argparse:epochs"
 Ocura OSS reads the project; the project does not depend on Ocura OSS. A script imports nothing, and runs the same without it. The command and its files are the same with and without the mapping.
 
 - A section with one word applies when the command runs it: the program itself, or the script or module that Python runs. `train.py` covers `python -u src/train.py`, and `pkg.train` covers `python -m pkg.train`. A script that is another program's input, as in `python -m py_compile train.py`, is not covered.
-- A section with several words names a script with those words, or else a launcher and then, in order, tokens after it: `["torchrun train.py"]` covers `torchrun --nproc 4 train.py`. A command that no section names records nothing. Nothing inside a shell string, such as `bash -c "python train.py"`, is found.
+- A section with several words names a script with those words, or else a launcher and then, in order, tokens after it: `["torchrun train.py"]` covers `torchrun --nproc 4 train.py`. An explicit request with no matching nonempty section stops before launch. Nothing inside a shell string, such as `bash -c "python train.py"`, is found.
 - A value is stored as text in the record's `observed` object, apart from `declared_parameters`, with its `source`. Its `type` is the Python type a file or program gives it, and null for an argument or variable of the environment, whose type only the command decides. One that could not be observed has a null `value` and a `reason`, and no label is used in its place.
 - Numbers, strings, booleans, nulls, dates, and lists of those other than dates are recorded, up to 64 KiB. A table is not, because it can hold values that nobody named: map one of its keys.
 - A mapping that cannot be understood, or a file outside the project root, stops the run before launch. Links are followed before that is checked. YAML is not read, because the standard library has no reader for it.
 
-`run`, `show`, and branch comparisons can display observed values. A two-ID
-comparison summarizes their names, and `runs --observed` finds runs by
-[a value or range](cli.md#runs-and-show). Check every source in `ocura-oss.toml`
-before running a command. Use `--no-observe` to skip the file entirely.
-Names that look like secrets are refused unless explicitly allowed with `!`
-after the source kind. A name check cannot establish that a value is safe.
-Masking replaces the selected argument in the record. The Python reader withholds
-reported values containing a masked token or its numeric equivalent. Other
-derivations may still be visible. Python before 3.10 reports nothing when an
-argument is masked.
+The `run` summary reports counts. `show` and branch comparisons can display
+values. A two-ID comparison summarizes names. `runs --observed` finds runs by
+[a value or range](cli.md#runs-and-show) and the optional SQLite index can
+contain the values. A connected MCP client may retrieve them. Archive mode
+prevents changes while still permitting reads.
+
+With `--observe`, use `--observe-sha256 DIGEST` to reject changes to the exact
+mapping file bytes before parsing them. Keep the reviewed digest outside the
+project. This leaves the actual inputs free to change.
+
+The recorder checks the mapping keys and source names, including option aliases,
+before copying the environment or reading mapped files. A name such as `API_TOKEN`
+or `DATABASE_URL` stops recording. For a false alarm, `!` after the source kind
+overrides that name check. Review any such exception before using `--observe`.
+A harmless-looking name can still point to a credential.
+
+When you mask an argument, the recorder also withholds readings that appear
+to repeat it, including copies in mapped files and environment variables. It
+checks for the token, the value in `--name=value`, and numeric equivalents
+such as `0012` and `12.0`. This can hide unrelated values. Transformed or
+encoded copies can escape the check. Python before 3.10 reports nothing when
+an argument is masked.
 
 #### What each source shows
 
@@ -494,29 +514,34 @@ the run. Earlier development builds wrote some unmarked mapped attempts. Use a
 capable reader for those too.
 
 Ocura OSS 0.8.0 ignores `requires` in its own schema 3 format. On a
-[shared schema 3 ledger](#ledgers-written-by-08) a command with a matching
+[shared schema 3 ledger](#ledgers-written-by-08) an explicit observation request with a matching
 nonempty section therefore stops before reading its mapped values, creating a
 child pathway or launching. Pass `--no-observe` to keep working without mappings.
-Commands with no applicable mapping continue normally. Enabling mappings never
+Ordinary runs skip the mapping file. Enabling mappings never
 requests an upgrade. Upgrade only after everyone using the ledger has moved off 0.8.
 
 ### Keeping sensitive values out of records
 
-Choose these controls independently.
+Use `run --minimal` on the unlabeled default pathway when a result and its
+timing are enough. IDs, outcome, timestamps and the number of command tokens
+are still recorded. The command sees the original arguments. Minimal mode
+suppresses streaming and rejects labels, child branches, substitution, launch
+context and observations. It leaves existing history and later notes alone.
 
 | Option | Effect | Recorded as |
 | --- | --- | --- |
+| `run --minimal`, or `minimal=True` | Mask every token and skip output logs and streaming | All positions in `masked_arguments`, `output_capture` is `none` |
 | `run --no-capture`, or `capture=False` | No stdout or stderr is written to disk | `output_capture` is `none`, and the six log fields are null |
-| `run --no-observe`, or `observe=False` | The mapping file is skipped. No mapped values or Python reader are used | `observed` is absent, just as when no mapping applied |
+| `run --no-observe`, or `observe=False` | By default the mapping file is skipped. No mapped values or Python reader are used | `observed` is absent, just as when no mapping applied |
 | `run --mask-arg POSITION`, or `masked_arguments=[...]` | The command token at that zero-based position is stored as `<masked>` in the attempt and the run record; the command still receives the real value | `masked_arguments` lists the masked positions |
 
 `output_capture` is `full` for an ordinary run. A command token that happens to equal `<masked>` is not listed in `masked_arguments`, so it is not mistaken for a masked one.
 
-These options are explicit, and nothing is detected automatically:
+The recording options cannot detect all sensitive values.
 
-- Masking covers command tokens in records. It does not alter output: a command that prints a masked value still writes it to a captured log. Combine it with `--no-capture` when that matters.
+- Masking covers command tokens in records. It does not alter output: a command that prints a masked value still writes it to a captured log. Use `--no-capture --quiet` to skip both logs and terminal streaming.
 - Declared parameters and branch reasons are stored as given. Keep secrets out of them. That includes any parameter passed to the command with `--substitute`: its value is recorded as a label even when its command token is masked.
-- A masked value remains visible to the operating system as an argument of the running process.
+- Another unmasked argument, an input file, notes or tags can still contain the value. A masked argument remains visible to the shell, operating system and running process. Commands can write their own files or send data elsewhere.
 
 ## Execution boundary
 

@@ -25,8 +25,8 @@ Both runs pass. The comparison keeps the reason for the second run and the
 change in the `batch` label from 1 to 4. You can come back to this directory later.
 
 **Working from this checkout?** Install it with `python -m pip install .` from
-the repository root. Comparing two run IDs, stream changes, observation mappings
-and the ledger's own Git ignore rule are unreleased. The
+the repository root. Minimal recording, project observations, comparing two
+run IDs, stream changes and the ledger's own Git ignore rule are unreleased. The
 [published 0.9.0 guide](https://github.com/Protention/ocura-oss/blob/v0.9.0/README.md)
 covers the version on PyPI.
 
@@ -82,12 +82,26 @@ Both commands check the captured bytes before returning a result. A stream
 recorded with `--no-capture` has an unknown change. An empty captured stream
 has a known size of zero.
 
-**Before recording your own work**, check what your command and any
-`ocura-oss.toml` mappings can expose. Arguments, labels, reasons, mapped values
-and logs can contain secrets. Use `run --no-observe` to skip the mapping file
-and `run --no-capture` to skip output logs. You can combine the two options.
-New ledgers include `.ocura-oss/.gitignore`.
-Ignore `.ocura-oss/` yourself for older ledgers and review already tracked files.
+## Choose what to keep
+
+**Ordinary runs save arguments and output.** Keep secrets out of command lines,
+labels, reasons and notes. If you only need the outcome and timing, try this
+in an initialized scratch project with the checkout build.
+
+```console
+ocura-oss run --minimal -- python -c "print(42)"
+```
+
+`--minimal` saves IDs, timing, status and one placeholder per command token.
+It skips logs and terminal streaming. Use the unlabeled default pathway without
+branching, substitutions, context or observations. Your shell, operating system
+and the program itself can still see the arguments.
+
+`--mask-arg` hides a token in the recorded command. If the program prints it,
+the log still has it. `--no-capture --quiet` skips logs and streaming while
+keeping arguments and labels. Review history before sharing it or connecting
+an agent. New ledgers include `.ocura-oss/.gitignore`. For older ones, ignore
+`.ocura-oss/` and check already tracked files.
 
 ## Choose the comparison
 
@@ -118,9 +132,10 @@ branch's parameters without repeating them, and can add or replace labels with i
 own `--param`. To declare a value once, add `--substitute` and write `"{batch}"` in
 the command.
 
-**Values can be read from your project instead.** Say where they live in an
-`ocura-oss.toml` beside the code, and each run of that script records what it found,
-with no `--param`:
+**Project values are opt-in.** Review the sources in `ocura-oss.toml` before
+running `ocura-oss run --observe -- python train.py`. This requires a matching
+section and saves mapped values even with `--no-capture`. The summary shows
+counts. `show` and connected MCP clients can read the values.
 
 ```toml
 ["train.py"]
@@ -229,12 +244,13 @@ initialize(root)
 
 command = [sys.executable, "check.py"]
 labels = {"batch": "4"}
-first = run(command, root=root, parameters=labels)
+first = run(command, root=root, parameters=labels, observe=True)
 fixed = run(
     [*command, "--batch", "{batch}"],
     root=root,
     source_branch_point_id=first.branch_point.id,
     reason="pass the labeled value to the parser",
+    observe=True,
     parameters=labels,
     substitute=True,
 )
@@ -285,17 +301,15 @@ environment's permissions. Use trusted, owner-authorized workloads. For generate
 or otherwise untrusted commands, provide isolation and permissions through your
 execution environment; Ocura OSS itself does not sandbox or restrict them.
 
-Records retain command arguments, parameter labels, reasons, and output. Keep secrets
-out of these fields; `run --mask-arg` and `run --no-capture` cover a command token or
-output that cannot be avoided. SHA-256 checksums detect local inconsistencies; they do not
-authenticate authorship or prevent a writer from replacing records and checksums.
+Keep `.ocura-oss/` private. SHA-256 checksums detect local inconsistencies.
+Anyone with write access can replace both records and checksums.
 
 ## Existing projects
 
 The [changelog](https://github.com/Protention/ocura-oss/blob/main/CHANGELOG.md)
 lists release changes. A [ledger shared with 0.8](state-and-verification.md#ledgers-written-by-08)
-stays in schema 3 by default. Use `--no-observe` for commands with a matching
-mapping until the project can move to schema 4. Read the
+stays in schema 3 by default. Leave `--observe` off until the project can
+move to schema 4. Read the
 [migration guide](naming-migration.md) for 0.7 and earlier.
 
 ## Project status
