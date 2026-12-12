@@ -7,9 +7,12 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -17,6 +20,28 @@ from ocura_oss import branching, index, model, run
 from ocura_oss.store import STATE_DIR_NAME, Store
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ledger-0.8.0" / "state"
+READER = """
+import sys
+from ocura_oss.store import Store
+store = Store(sys.argv[1])
+for _ in range(40):
+    print(*(item.run.id for item in store.list_runs(limit=None).runs))
+"""
+# Stops without warning after changed pages have reached the file, before the commit.
+KILLED = """
+import os, sys
+from ocura_oss import index
+from ocura_oss.store import Store
+update = index.Index._bring_up_to_date
+def stop(self, connection, *rest):
+    connection.execute("PRAGMA cache_size = 1")
+    update(self, connection, *rest)
+    connection.execute("UPDATE points SET outcome = 'failed'")
+    connection.execute("CREATE TABLE unfinished AS SELECT zeroblob(500000)")
+    os._exit(9)
+index.Index._bring_up_to_date = stop
+Store(sys.argv[1]).list_runs()
+"""
 
 
 class IndexTests(unittest.TestCase):
@@ -71,6 +96,51 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(expected[0]["newer_runs"], 1)
         self.assertEqual(self.listings(), expected)
         self.assertEqual(self.sql("SELECT COUNT(*) FROM kept"), [(0,)])  # The same index.
+
+    def test_a_page_opens_only_the_records_it_returns(self):
+        expected = self.listings()[0]
+        # Reads every record of a kind, or one that is new to the index.
+        with mock.patch.object(Store, "_load_listed", side_effect=AssertionError("read")):
+            self.assertEqual(Store(self.root).list_runs(limit=2).to_dict(), expected)
+
+    def test_processes_share_an_index_while_runs_are_added_and_it_is_dropped(self):
+        command = [sys.executable, "-c", READER, str(self.root)]
+        with ThreadPoolExecutor(4) as pool:
+            readers = [
+                pool.submit(subprocess.run, command, capture_output=True, text=True, timeout=120)
+                for _ in range(4)
+            ]
+            while not all(reader.done() for reader in readers):
+                run([sys.executable, "-c", "print('new')"], root=self.root)
+                for _ in range(40):
+                    self.store._index().discard()
+                    time.sleep(0.002)
+        everything = [
+            item.run.id for item in Store(self.root, archive=True).list_runs(limit=None).runs
+        ]
+        for reader in readers:
+            self.assertEqual((reader.result().returncode, reader.result().stderr), (0, ""))
+            pages = [line.split() for line in reader.result().stdout.splitlines()]
+            sizes = [len(page) for page in pages]
+            self.assertEqual((len(pages), sizes), (40, sorted(sizes)))
+            self.assertGreaterEqual(sizes[0], len(self.points))
+            for page in pages:  # In finish order, with none skipped.
+                self.assertEqual(page, everything[: len(page)])
+        self.assertEqual(self.listings(), self.scanned())
+        self.assertEqual(self.sql("PRAGMA integrity_check"), [("ok",)])
+
+    def test_a_process_killed_while_writing_leaves_a_usable_index(self):
+        expected = self.listings()
+        self.sql("CREATE TABLE kept (x)")
+        killed = subprocess.run([sys.executable, "-c", KILLED, str(self.root)], check=False)
+        self.assertEqual(killed.returncode, 9)
+        journal = self.file.with_name(f"{self.file.name}-journal")
+        self.assertGreater(journal.stat().st_size, 0)
+        self.assertTrue(self.store.verify_state().ok)  # Neither file is evidence.
+        self.assertEqual(self.listings(), expected)
+        self.assertFalse(journal.exists())
+        tables = self.sql("SELECT name FROM sqlite_master WHERE name IN ('kept', 'unfinished')")
+        self.assertEqual(tables, [("kept",)])  # Rolled back, not built again.
 
     def test_a_row_that_disagrees_with_its_record_drops_the_index(self):
         expected = self.listings()

@@ -6,8 +6,10 @@ environment; this version is the copy installed for the Python running the scrip
 The ledger must stay usable from both until it is upgraded.
 """
 
+import contextlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,7 @@ import venv
 from pathlib import Path
 from unittest.mock import patch
 
-from ocura_oss import Store, run
+from ocura_oss import Store, index, run
 
 ENVIRONMENT = {
     key: value
@@ -103,6 +105,14 @@ def main(release: str) -> None:
         assert schemas(root) == written, schemas(root)
         assert (root / ".ocura-oss" / "index.sqlite").is_file()
         check(old, runs)
+        # Each version must also cope with an index that the other one started.
+        database = root / ".ocura-oss" / index.FILE_NAME
+        for first, second in ((old, new), (new, old)):
+            database.unlink(missing_ok=True)
+            check(first, runs)
+            check(second, runs)
+            with contextlib.closing(sqlite3.connect(database)) as connection:
+                assert connection.execute("PRAGMA user_version").fetchone() == (index.LAYOUT,)
         runs.append(record(old, runs[-1], "3"))
         (work / "manifest").write_text(text(old, "manifest"), encoding="utf-8")
         check(new, runs)
