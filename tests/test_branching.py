@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from ocura_oss import branching, model, runner
@@ -460,10 +461,12 @@ class CompareTests(unittest.TestCase):
                 self.assertNotIn("changes", command.to_dict())
 
     def test_compare_names_a_changed_parameter_its_command_does_not_contain(self):
+        compared = self._compared(["2"], ["8"], {"batch": "4"})
+        self.assertEqual(compared.command.absent_parameters, {"batch": "4"})
+        run = self.store.load_run(compared.child_run.id)
         for value, argument, absent in (
             ("4", "4", False),
             ("4", "--batch=4", False),
-            ("4", "8", True),
             ("4", "48", True),
             ("4", "0.4", True),
             ("4", "4.5", True),
@@ -476,7 +479,9 @@ class CompareTests(unittest.TestCase):
             ("007", "7", True),
         ):
             with self.subTest(argument=argument):
-                command = self._compared(["2"], [argument], {"batch": value}).command
+                labels = model.parameter_delta({"batch": "2"}, {"batch": value})
+                child = replace(run, command=(*run.command[:-1], argument))
+                command = model.command_delta(run, child, labels)
                 self.assertEqual(command.absent_parameters, {"batch": value} if absent else {})
 
     def test_compare_does_not_claim_to_have_compared_masked_arguments(self):

@@ -104,7 +104,9 @@ class SourceTests(ObserveTestCase):
             (["--batch", "2", "--out", "-1", "-", "-v"], "2", absent),
         ):
             with self.subTest(arguments=arguments):
-                seen = self.seen(self.run_train(*arguments))
+                # Options are read before launch, so no process has to start.
+                command = [sys.executable, "train.py", *arguments]
+                seen = self.seen(observe.capture(Store(self.root), command, ()))
                 self.assertEqual(seen, {"batch": batch, "fast": fast})
 
     def test_an_option_mapped_in_its_own_right_is_not_an_abbreviation(self):
