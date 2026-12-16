@@ -280,6 +280,8 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         help="mask all command tokens and disable logs and streaming on the default pathway."
         " Excludes labels, new branches, substitution, mappings and context",
     )
+    # For `mcp`, which needs the run's ID before the result: one line of JSON at launch.
+    run_parser.add_argument("--announce", action="store_true", help=argparse.SUPPRESS)
     observation = run_parser.add_mutually_exclusive_group()
     observation.add_argument(
         "--observe",
@@ -752,11 +754,20 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         description=(
             "Speaks the Model Context Protocol on stdin and stdout until stdin closes."
             " An MCP client starts it; it offers runs, show, logs, compare, verify,"
-            " attempts, note, and tag for the ledger under ROOT. It cannot record a run"
-            " or change a run's record: note and tag change only the run's editable note."
+            " attempts, note, and tag for the ledger under ROOT. It cannot change a run's"
+            " record: note and tag change only the run's editable note. It records runs only"
+            " when started with --allow-run."
         ),
     )
     mcp_parser.add_argument("--root", default=None, metavar="PATH", help="project root directory")
+    mcp_parser.add_argument(
+        "--allow-run",
+        action="append",
+        default=[],
+        metavar="COMMAND",
+        help="also offer run, wait, and stop, for commands that start with these words,"
+        " such as 'python train.py'. They run with your permissions; may be repeated",
+    )
 
     for read_parser in (
         mcp_parser,
@@ -825,7 +836,8 @@ def _dispatch(args: argparse.Namespace, command_tail: list[str]) -> int:
         return _settings(args)
     if name == "mcp":
         root = store.resolve_root(args.root)  # Fixed now, whatever the client does later.
-        return mcp.Server(main, root, archive=args.archive).serve()
+        allowed = [mcp.words(text) for text in args.allow_run]
+        return mcp.Server(main, root, archive=args.archive, allowed=allowed).serve()
     raise StoreError(f"unknown command: {name}", code="invalid_input")
 
 
@@ -996,6 +1008,11 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
     except (StoreError, ModelError, OSError) as exc:
         raise with_execution(exc, "not_started", {})  # noqa: B904 - it sets the cause
     mirror = not (args.quiet or args.json)
+
+    def announce(attempt: model.Attempt) -> None:
+        with contextlib.suppress(OSError):  # The run goes on without its reader.
+            print(json.dumps(mcp.identify(attempt)), flush=True)
+
     if not args.json and not args.minimal:
         print(f"recording under {state.state_dir}")
     with supervise.stop_requests_interrupt():
@@ -1022,6 +1039,7 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
             substitute=args.substitute,
             context=args.context,
             context_files=args.context_file,
+            _started=announce if args.announce else None,
         )
     record = execution.record
     files, lookup_warnings = _log_files(state, record)

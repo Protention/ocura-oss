@@ -72,6 +72,7 @@ def run_command(
     observe_sha256: str | None = None,
     minimal: bool = False,
     create_pathway: Callable[[], model.Pathway] | None = None,
+    started: Callable[[model.Attempt], None] | None = None,
     now: Callable[[], datetime.datetime] | None = None,
     monotonic: Callable[[], float] | None = None,
 ) -> RunExecution:
@@ -104,6 +105,8 @@ def run_command(
     ``context_files`` records the size and digest of each named file.
     ``create_pathway`` is called once these inputs are prepared, and the run is
     recorded on the pathway it returns; ``pathway_id`` then supplies the labels.
+    ``started`` is called with the attempt once its command is running, from where a
+    stop request is recorded.
 
     The attempt is journaled before the command launches. A Ctrl+C
     interruption stops the command and is recorded as an ``interrupted``
@@ -240,7 +243,13 @@ def run_command(
             started_counter = counter()
             execution = "unknown"
             return_code, launch_category, interrupted = _execute(
-                tokens, store, stdout_handle, stderr_handle, mirror, launch
+                tokens,
+                store,
+                stdout_handle,
+                stderr_handle,
+                mirror,
+                launch,
+                None if started is None else lambda: started(attempt),
             )
             logs.close()
             duration = max(counter() - started_counter, 0.0)
@@ -323,6 +332,7 @@ def _execute(
     stderr_handle: BinaryIO | None,
     mirror: bool,
     launch: observe.Launch | None = None,
+    started: Callable[[], None] | None = None,
 ) -> tuple[int | None, str | None, bool]:
     """Launch the process, drain its output, and normalize how it ended.
 
@@ -370,6 +380,8 @@ def _execute(
             thread.start()
 
     try:
+        if started is not None:
+            started()
         return_code = _wait_for(process)
         finished = True
     except KeyboardInterrupt:

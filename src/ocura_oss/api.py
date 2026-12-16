@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import functools
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,6 +60,7 @@ def run(
     observe: bool = False,
     observe_sha256: str | None = None,
     minimal: bool = False,
+    _started: Callable[[model.Attempt], None] | None = None,
 ) -> RunExecution:
     """Run a trusted local command and record terminal evidence.
 
@@ -167,6 +168,7 @@ def run(
             observe_sha256=observe_sha256,
             minimal=minimal,
             create_pathway=create_child,
+            started=_started,
         )
     except StoreError as exc:
         exc.ids = {**known_ids, **exc.ids}

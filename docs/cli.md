@@ -1065,7 +1065,7 @@ Serve the ledger's read commands, `note`, and `tag` to an AI agent as Model Cont
 Protocol tools.
 
 ```text
-ocura-oss mcp [--archive] [--root PATH]
+ocura-oss mcp [--allow-run COMMAND]... [--archive] [--root PATH]
 ```
 
 An MCP client starts this command and talks to it on stdin and stdout; it runs
@@ -1097,13 +1097,41 @@ A call that is refused, such as an unknown ID or a damaged record, returns the
 [structured error](#structured-errors) with `isError` set. A `verify` that finds
 problems returns its report without `isError`.
 
-Only `note` and `tag` change anything, and only a run's editable note; a server
-started with `--archive` refuses them. The server does not offer `run`, `branch`,
-`recover`, or `settings`; an agent with a shell records runs with `ocura-oss run`.
-The other tools are marked read-only for clients that ask before a change. It
-answers one request at a time, so a `verify` of a large ledger delays the requests
-behind it. It speaks protocol revision 2026-07-28 and the `initialize` handshake of
-2025-11-25 and earlier.
+Of these tools, only `note` and `tag` change anything, and only a run's editable note;
+a server started with `--archive` refuses them. The others are marked read-only for
+clients that ask before a change. The server does not offer `branch`, `recover`, or
+`settings`. It answers one request at a time, so a `verify` of a large ledger delays the
+requests behind it. It speaks protocol revision 2026-07-28 and the `initialize`
+handshake of 2025-11-25 and earlier.
+
+### Let a client record runs
+
+By default the server launches nothing. `--allow-run` names the start of a command
+the client may launch, and may be repeated:
+
+```json
+{"mcpServers": {"ocura-oss": {"command": "ocura-oss", "args": ["mcp", "--root", "/path/to/project", "--allow-run", "python train.py"]}}}
+```
+
+The client can then run `python train.py --lr 3e-4`, but not `python other.py`. The words
+must match exactly, and any arguments may follow them. Quote a word that contains
+spaces; a backslash is an ordinary character. The server adds three tools:
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `run` | `command` (array), `from`, `reason`, `pathway`, `param` (a list), `substitute`, `observe`, `context` | The [`run`](#run) result, or the run's IDs and `"state": "running"` after 10 seconds |
+| `wait` | `run`, `seconds` (0 to 50, default 50) | The same, for a run this server started |
+| `stop` | `run` | The result of the stopped run, recorded as `interrupted` |
+
+A command that fails is a result, so it does not set `isError`. Until a run finishes,
+`attempts` lists it, and `show` and `logs` cannot read it. Runs still going when the
+client disconnects are stopped and recorded as `interrupted`.
+
+The command runs in the project root, without a shell and with no input, as the user
+who started the server. `--allow-run` limits which command starts, not what it does:
+the client chooses the remaining arguments, and a client that can also edit
+`train.py` can run anything. Allowing only `python` permits any Python code.
+`--allow-run` conflicts with `--archive`.
 
 ## `demo`
 

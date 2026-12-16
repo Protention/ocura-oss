@@ -261,7 +261,7 @@ For verified bytes, use [`Store.read_verified_log`](python-api.md#storeread_veri
 The [automation guide](automation.md) covers JSON results, exit codes, and retries.
 An agent with a shell can use the same commands. An MCP client can start
 [`ocura-oss mcp`](cli.md#mcp) to inspect runs, compare two IDs, and edit notes
-or tags. The MCP server cannot launch workloads.
+or tags. It launches only the commands you name with [`--allow-run`](cli.md#let-a-client-record-runs), and none by default.
 
 ## Documentation
 

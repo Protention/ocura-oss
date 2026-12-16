@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""A Model Context Protocol server over stdio: tools that read one ledger and annotate its runs.
+"""A Model Context Protocol server over stdio: tools for one ledger.
 
 Each tool runs the CLI command of the same name and returns what that command
 prints with ``--json``, so the two cannot drift apart. The server speaks the
 2026-07-28 revision, where every request carries its protocol version, and the
 ``initialize`` handshake of the revisions before it.
+
+Tools read the ledger and annotate its runs. A server given the commands it may
+launch also records runs, each in its own ``ocura-oss run`` process, so that a long
+run does not hold up other requests and can be stopped.
 """
 
 from __future__ import annotations
@@ -13,12 +17,17 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shlex
+import signal
+import subprocess
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import BinaryIO
 
-from ocura_oss import __version__, model
+from ocura_oss import __version__, model, supervise
+from ocura_oss.errors import StoreError
 
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -31,15 +40,24 @@ _INSTRUCTIONS = (
     " `logs` reads the end of its output or searches it; `compare` checks two named runs"
     " or a source and its branches. `note` and `tag` keep editable commentary on a run"
     " without changing its record. An ID may be shortened to its first four or more"
-    " hexadecimal characters. To record a run, use `ocura-oss run` in a shell."
+    " hexadecimal characters."
 )
+_IN_A_SHELL = " To record a run, use `ocura-oss run` in a shell."
+_FIRST_WAIT = 10  # Seconds `run` waits before it reports a command as running.
+_LONGEST_WAIT = 50  # Many clients give up on a request after 60 seconds.
+_STOP_WAIT = 15  # The recorder gives a command up to ten seconds to end.
 _LOG_LIMIT = 64 * 1024
 _TYPES = {"string": str, "integer": int, "boolean": bool, "array": list}
 _POSITIONAL = ("run", "text", "tags", "runs")  # Arguments the commands take as positionals.
 
 
 def _tool(
-    description: str, properties: dict, *, required: Sequence[str] = (), writes: bool = False
+    description: str,
+    properties: dict,
+    *,
+    required: Sequence[str] = (),
+    writes: bool = False,
+    launches: bool = False,
 ) -> dict:
     return {
         "description": description,
@@ -50,7 +68,7 @@ def _tool(
             "additionalProperties": False,
         },
         # A writing tool keeps the default destructiveHint: a note keeps no earlier text.
-        "annotations": {"readOnlyHint": not writes, "openWorldHint": False},
+        "annotations": {"readOnlyHint": not writes, "openWorldHint": launches},
     }
 
 
@@ -143,6 +161,157 @@ _TOOLS = {
 }
 
 
+def _launch_tools(allowed: Sequence[Sequence[str]]) -> dict:
+    permitted = "; ".join(json.dumps(list(words)) for words in allowed)
+    return {
+        "run": _tool(
+            "Run a command in the project root and record it. It runs on the user's machine"
+            " with their permissions, without a shell. The command must start with one of: "
+            f"{permitted}. Returns the recorded result, or state `running` and the run ID"
+            f" after {_FIRST_WAIT} seconds; then use `wait` or `stop`. Read output with `logs`."
+            " Arguments and output are saved, so pass no secrets.",
+            {
+                "command": {
+                    "type": "array",
+                    "items": _text("One argument."),
+                    "minItems": 1,
+                    "description": "The program and its arguments, one per item.",
+                },
+                "from": _text("Branch from this branch point. Needs reason."),
+                "reason": _text("Why this variation is tried. Needs from."),
+                "pathway": _text("Record on this pathway. Not with from."),
+                "param": {
+                    "type": "array",
+                    "items": _text("KEY=VALUE"),
+                    "description": "Labels. They do not reach the command without substitute.",
+                },
+                "substitute": {
+                    "type": "boolean",
+                    "description": "Replace {KEY} in the command with that label's value.",
+                },
+                "observe": {
+                    "type": "boolean",
+                    "description": "Save the values the project's ocura-oss.toml maps.",
+                },
+                "context": {"type": "boolean", "description": "Save the platform and Git state."},
+            },
+            required=["command"],
+            writes=True,
+            launches=True,
+        ),
+        "wait": _tool(
+            "Wait for a run this server started, and return its recorded result or state"
+            " `running`.",
+            {
+                "run": _RUN,
+                "seconds": {
+                    "type": "integer",
+                    "description": f"0 to {_LONGEST_WAIT}. Default {_LONGEST_WAIT}.",
+                },
+            },
+            required=["run"],
+        ),
+        "stop": _tool(
+            "Stop a run this server started. It is recorded as interrupted.",
+            {"run": _RUN},
+            required=["run"],
+            writes=True,
+        ),
+    }
+
+
+def words(text: str) -> tuple[str, ...]:
+    """Split the start of a permitted command, where quotes may hold spaces."""
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=False)
+    lexer.whitespace_split, lexer.escape, lexer.commenters = True, "", ""
+    try:
+        found = tuple(lexer)
+    except ValueError as exc:
+        raise StoreError(f"--allow-run: {exc}", code="invalid_input") from exc
+    if not found:
+        raise StoreError("--allow-run needs the start of a command", code="invalid_input")
+    return found
+
+
+def identify(attempt: model.Attempt) -> dict:
+    """Return the IDs a started run will have once it is recorded."""
+    return {
+        "run_id": attempt.id,
+        "branch_point_id": attempt.branch_point_id,
+        "pathway_id": attempt.pathway_id,
+    }
+
+
+class _Launch:
+    """One ``ocura-oss run`` process, which prints the run's IDs and later its result."""
+
+    def __init__(self, arguments: Sequence[str]) -> None:
+        self.ids: dict = {}
+        self._result: dict = {}
+        self._asked = False
+        self._known, self._done = threading.Event(), threading.Event()
+        # -P keeps modules in the working directory from replacing Python's own.
+        self._process = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-P", "-m", "ocura_oss", *arguments],
+            stdin=subprocess.DEVNULL,  # Ours carries the protocol.
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            # Ctrl+Break can be sent only to a process group.
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        assert self._process.stdout is not None
+        raw = self._process.stdout.readline()
+        with contextlib.suppress(ValueError):  # An early error spans several lines.
+            self.ids = json.loads(raw)
+            self._known.set()
+            raw = b""
+        raw += self._process.stdout.read()
+        self._process.stdout.close()
+        self._process.wait()
+        try:
+            self._result = json.loads(raw)
+        except ValueError:
+            error = {
+                "code": "invalid_state",
+                "message": "the recorder stopped without a result; `attempts` lists the run,"
+                " and `ocura-oss recover` closes it",
+                "execution": "unknown",
+                "ids": self.ids,
+                "recovery": "inspect_attempts_and_runs",
+            }
+            self._result = {"error": error}
+        self._done.set()
+        self._known.set()
+
+    def report(self, seconds: float) -> dict:
+        """Return the result, or the run's IDs when it is still going after *seconds*."""
+        if self._done.wait(seconds):
+            return _content(json.dumps(self._result), failed="error" in self._result)
+        self._known.wait()
+        return _content(json.dumps({**self.ids, "state": "running"}))
+
+    def ask_to_stop(self) -> None:
+        """Have the recorder stop its command, as Ctrl+Break or SIGTERM would."""
+        # A second request would end the recorder before it saves the run.
+        if self._asked or self._done.is_set():
+            return
+        self._asked = True
+        try:
+            self._process.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGTERM))
+        except OSError:  # Such as a server without a console.
+            self._process.kill()
+
+    def stop(self) -> dict:
+        self.ask_to_stop()
+        if not self._done.wait(_STOP_WAIT):
+            self._process.kill()
+        self._done.wait()
+        return self.report(0)
+
+
 class _Rejected(Exception):
     """A request the protocol answers with a JSON-RPC error."""
 
@@ -155,20 +324,45 @@ class Server:
     """Answer MCP requests for the ledger under one project root."""
 
     def __init__(
-        self, command: Callable[[Sequence[str]], int], root: Path, *, archive: bool = False
+        self,
+        command: Callable[[Sequence[str]], int],
+        root: Path,
+        *,
+        archive: bool = False,
+        allowed: Sequence[Sequence[str]] = (),
     ) -> None:
+        if archive and allowed:
+            raise StoreError("--archive conflicts with --allow-run", code="invalid_input")
         self._command, self._root, self._archive = command, root, archive
+        self._allowed = [list(start) for start in allowed]
+        self._tools = {**_TOOLS, **(_launch_tools(allowed) if allowed else {})}
+        self._instructions = _INSTRUCTIONS + ("" if allowed else _IN_A_SHELL)
+        self._launches: list[_Launch] = []
 
     def serve(self, source: BinaryIO | None = None, sink: BinaryIO | None = None) -> int:
         """Answer one message per line until *source* ends."""
         source = sys.stdin.buffer if source is None else source
         sink = sys.stdout.buffer if sink is None else sink
-        for line in source:
-            reply = self.answer(line) if line.strip() else None
-            if reply is not None:
-                sink.write(json.dumps(reply, separators=(",", ":")).encode("ascii") + b"\n")
-                sink.flush()
+        try:
+            with supervise.stop_requests_interrupt():
+                for line in source:
+                    reply = self.answer(line) if line.strip() else None
+                    if reply is not None:
+                        text = json.dumps(reply, separators=(",", ":"))
+                        sink.write(text.encode("ascii") + b"\n")
+                        sink.flush()
+        except KeyboardInterrupt:
+            return 130
+        finally:
+            self.close()
         return 0
+
+    def close(self) -> None:
+        """Stop the runs still going, which no client would be watching."""
+        for launch in self._launches:
+            launch.ask_to_stop()
+        for launch in self._launches:
+            launch.stop()
 
     def answer(self, line: bytes) -> dict | None:
         """Return the reply to one message, or None when it takes none."""
@@ -215,7 +409,7 @@ class Server:
                 "protocolVersion": asked if asked in LEGACY else LEGACY[0],
                 "capabilities": _CAPABILITIES,
                 "serverInfo": _INFO,
-                "instructions": _INSTRUCTIONS,
+                "instructions": self._instructions,
             }
         elif method == "ping" and not modern:
             result = {}
@@ -223,11 +417,12 @@ class Server:
             result = {
                 "supportedVersions": versions,
                 "capabilities": _CAPABILITIES,
-                "instructions": _INSTRUCTIONS,
+                "instructions": self._instructions,
                 **cached,
             }
         elif method == "tools/list":
-            result = {"tools": [{"name": name, **tool} for name, tool in _TOOLS.items()], **cached}
+            tools = [{"name": name, **tool} for name, tool in self._tools.items()]
+            result = {"tools": tools, **cached}
         elif method == "tools/call":
             result = self._call(params.get("name"), params.get("arguments", {}))
         else:
@@ -237,28 +432,26 @@ class Server:
         return result
 
     def _call(self, name: object, arguments: object) -> dict:
-        tool = _TOOLS.get(name) if isinstance(name, str) else None
+        tool = self._tools.get(name) if isinstance(name, str) else None
         if tool is None:
             raise _Rejected(-32602, f"Unknown tool: {name}")
         if not isinstance(arguments, dict):
             raise _Rejected(-32602, "arguments must be an object")
         problem = _problem(tool["inputSchema"], arguments)
         if problem is not None:
-            payload: dict = {"error": {"code": "invalid_input", "message": problem}}
-            return _content(json.dumps(payload), failed=True)
+            return _refused("invalid_input", problem)
         if self._archive and not tool["annotations"]["readOnlyHint"]:
-            refused = {"code": "invalid_state", "message": "archive mode does not permit changes"}
-            return _content(json.dumps({"error": refused}), failed=True)
+            return _refused("invalid_state", "archive mode does not permit changes")
+        if name == "run":
+            return self._launch(arguments)
+        if name in ("wait", "stop"):
+            return self._running(str(name), **arguments)
         if name == "logs":
             arguments = {"tail": 100, **arguments}
         argv = [str(name), "--json-errors", f"--root={self._root}"]
         if self._archive:
             argv.append("--archive")
-        for key, value in arguments.items():
-            if isinstance(value, list) and key not in _POSITIONAL:
-                argv += [f"--{key}={item}" for item in value]
-            elif key not in _POSITIONAL and value is not False:
-                argv.append(f"--{key}" if value is True else f"--{key}={value}")
+        argv += _options(arguments)
         given = [arguments[key] for key in ("run", "text") if key in arguments]
         given.extend(arguments.get("runs", []))
         if given:  # After `--` a value is never read as an option.
@@ -277,6 +470,46 @@ class Server:
         payload = json.loads(raw)
         # `verify` reporting problems has done its work; only a refused call is an error.
         return _content(json.dumps(payload, separators=(",", ":")), failed="error" in payload)
+
+    def _launch(self, arguments: dict) -> dict:
+        command = arguments["command"]
+        if not any(command[: len(start)] == start for start in self._allowed):
+            permitted = "; ".join(map(json.dumps, self._allowed))
+            return _refused("invalid_input", f"the command must start with one of: {permitted}")
+        options = _options({key: arguments[key] for key in arguments if key != "command"})
+        launch = _Launch(
+            ["run", "--json-errors", "--announce", f"--root={self._root}", *options, "--", *command]
+        )
+        self._launches.append(launch)
+        return launch.report(_FIRST_WAIT)
+
+    def _running(self, action: str, run: str, seconds: int = _LONGEST_WAIT) -> dict:
+        key = run.removeprefix("run-")
+        found = [
+            launch
+            for launch in self._launches
+            if len(key) >= 4 and launch.ids.get("run_id", "").startswith(f"run-{key}")
+        ]
+        if len(found) != 1:
+            return _refused(
+                "record_not_found",
+                "this server did not start that run; `attempts` lists unfinished runs"
+                " and `show` describes a finished one",
+            )
+        if not 0 <= seconds <= _LONGEST_WAIT:
+            return _refused("invalid_input", f"seconds must be from 0 to {_LONGEST_WAIT}")
+        return found[0].stop() if action == "stop" else found[0].report(seconds)
+
+
+def _options(arguments: dict) -> list[str]:
+    """Return command-line options for the arguments that are not positionals."""
+    options = []
+    for key, value in arguments.items():
+        if key in _POSITIONAL or value is False:
+            continue
+        for item in value if isinstance(value, list) else [value]:
+            options.append(f"--{key}" if item is True else f"--{key}={item}")
+    return options
 
 
 def _problem(schema: dict, arguments: dict) -> str | None:
@@ -299,3 +532,7 @@ def _problem(schema: dict, arguments: dict) -> str | None:
 
 def _content(text: str, *, failed: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": failed}
+
+
+def _refused(code: str, message: str) -> dict:
+    return _content(json.dumps({"error": {"code": code, "message": message}}), failed=True)

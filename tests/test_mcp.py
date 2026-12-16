@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from ocura_oss import Store, cli, compare_runs, initialize, mcp, run
+from ocura_oss import Store, StoreError, cli, compare_runs, initialize, mcp, run
 
 MODERN = {
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -151,6 +153,83 @@ class McpServerTests(unittest.TestCase):
         text, failed = self.call("note", run=self.record.id, text="")
         self.assertEqual((json.loads(text)["error"]["code"], failed), ("invalid_state", True))
         self.assertEqual(json.loads(self.call("show", run=self.record.id)[0])["note"], note)
+
+
+class McpLaunchTests(unittest.TestCase):
+    """A server started with --allow-run."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        initialize(self.root)
+        (self.root / "job.py").write_text(
+            "import sys, time\nprint(sys.argv[1], flush=True)\ntime.sleep(float(sys.argv[2]))\n"
+        )
+        self.start = [sys.executable, "job.py"]
+        self.server = mcp.Server(cli.main, self.root, allowed=[self.start])
+        self.addCleanup(self.server.close)
+
+    ask, call = McpServerTests.ask, McpServerTests.call
+
+    def result(self, name, **arguments):
+        text, failed = self.call(name, **arguments)
+        return json.loads(text), failed
+
+    def test_a_permitted_command_is_recorded_and_can_be_branched(self):
+        first, failed = self.result("run", command=[*self.start, "one", "0"], param=["n=1"])
+        self.assertEqual((first["outcome"], failed), ("passed", False))
+        self.assertEqual(self.call("logs", run=first["run_id"])[0].split(), ["one"])
+        second, failed = self.result(
+            "run",
+            command=[*self.start, "{n}", "0"],
+            param=["n=2"],
+            substitute=True,
+            reason="--try two",
+            **{"from": first["branch_point_id"]},
+        )
+        self.assertFalse(failed, second)
+        self.assertEqual(self.call("logs", run=second["run_id"])[0].split(), ["2"])
+        shown = self.result("show", run=second["run_id"])[0]
+        self.assertEqual(shown["pathway"]["reason"], "--try two")
+        refused, failed = self.result("run", command=[*self.start, "x", "0"], reason="no source")
+        self.assertEqual((refused["error"]["execution"], failed), ("not_started", True))
+
+    def test_other_commands_are_refused_before_anything_starts(self):
+        for command in ([], self.start[:1], [sys.executable, "-c", "1"], ["--", *self.start]):
+            refused, failed = self.result("run", command=command)
+            self.assertEqual((refused["error"]["code"], failed), ("invalid_input", True))
+        self.assertEqual(Store(self.root).list_runs().runs, ())
+        for text in ("", "   ", "'open"):
+            with self.assertRaises(StoreError):
+                mcp.words(text)
+        quoted = r'"C:\Program Files\py.exe" train.py'
+        self.assertEqual(mcp.words(quoted), (r"C:\Program Files\py.exe", "train.py"))
+        with self.assertRaises(StoreError):
+            mcp.Server(cli.main, self.root, archive=True, allowed=[self.start])
+
+    def test_a_long_run_is_reported_while_it_goes_on_and_can_be_stopped(self):
+        with mock.patch.object(mcp, "_FIRST_WAIT", 0):
+            long = self.result("run", command=[*self.start, "long", "600"])[0]
+            short = self.result("run", command=[*self.start, "short", "1"])[0]
+        self.assertEqual(long["state"], "running")
+        self.assertIn(long["run_id"], self.call("attempts")[0])
+        done = self.result("wait", run=short["run_id"])[0]
+        self.assertEqual((done["run_id"], done["outcome"]), (short["run_id"], "passed"))
+        waited = self.result("wait", run=long["run_id"][:12], seconds=0)[0]
+        self.assertEqual(waited["state"], "running")
+        stopped = self.result("stop", run=long["run_id"])[0]
+        self.assertEqual((stopped["run_id"], stopped["outcome"]), (long["run_id"], "interrupted"))
+        for arguments in ({"run": "ffff"}, {"run": long["run_id"], "seconds": 51}):
+            self.assertTrue(self.result("wait", **arguments)[1])
+        self.assertTrue(Store(self.root).verify_state().ok)
+
+    def test_a_run_still_going_is_stopped_when_the_client_leaves(self):
+        with mock.patch.object(mcp, "_FIRST_WAIT", 0):
+            started = self.result("run", command=[*self.start, "long", "600"])[0]
+        self.server.serve(io.BytesIO(), io.BytesIO())
+        record = Store(self.root).load_run(started["run_id"])
+        self.assertEqual(record.outcome.value, "interrupted")
 
 
 if __name__ == "__main__":

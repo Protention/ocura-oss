@@ -8,6 +8,9 @@ This file records user-visible changes to Ocura OSS.
   `compare_runs`, or the MCP `compare` tool's `runs` array. The order is explicit.
   This works on existing runs, including retries. The summary shows label and
   observation names and leaves their values out.
+- Let an MCP client record runs with `mcp --allow-run COMMAND`, which names the start
+  of a permitted command and adds the tools `run`, `wait`, and `stop`. Without it the
+  server launches nothing, as before.
 - Show run IDs, return codes, source-only labels and verified stdout and stderr
   changes in branch comparisons. Missing capture gives an unknown change.
   Bare `compare` and `compare --from` keep their selection rules.

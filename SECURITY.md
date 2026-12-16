@@ -24,6 +24,8 @@ The **checkout build** adds the following controls after 0.9.0.
 - Treat a ledger as private even if your last run was minimal. Records, the
   search index, temporary reports, logs and backups can include sensitive data.
   Connected MCP clients can request details. Archive mode still permits reads.
+- `ocura-oss mcp --allow-run` lets the client start the commands you name, as you,
+  with any further arguments. It does not sandbox them. Name a specific script.
 
 See [recording controls and limits](docs/state-and-verification.md#keeping-sensitive-values-out-of-records)
 and [OWASP's guidance on data to exclude from logs](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).

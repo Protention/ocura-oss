@@ -258,7 +258,7 @@ For verified bytes, use [`Store.read_verified_log`](https://github.com/Protentio
 The [automation guide](https://github.com/Protention/ocura-oss/blob/main/docs/automation.md) covers JSON results, exit codes, and retries.
 An agent with a shell can use the same commands. An MCP client can start
 [`ocura-oss mcp`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#mcp) to inspect runs, compare two IDs, and edit notes
-or tags. The MCP server cannot launch workloads.
+or tags. It launches only the commands you name with [`--allow-run`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#let-a-client-record-runs), and none by default.
 
 ## Documentation
 
