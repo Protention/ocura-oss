@@ -1115,7 +1115,9 @@ the client may launch, and may be repeated:
 
 The client can then run `python train.py --lr 3e-4`, but not `python other.py`. The words
 must match exactly, and any arguments may follow them. Quote a word that contains
-spaces; a backslash is an ordinary character. The server adds three tools:
+spaces; a backslash is an ordinary character. On Windows, the command cannot be a
+`.bat` or `.cmd` file, because Windows can run its arguments as commands. Name the
+program it starts instead. The server adds three tools:
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |

@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import queue
 import shlex
 import signal
 import subprocess
@@ -249,6 +250,7 @@ class _Launch:
         self.ids: dict = {}
         self._result: dict = {}
         self._asked = False
+        self._asking = threading.Lock()
         self._known, self._done = threading.Event(), threading.Event()
         # -P keeps modules in the working directory from replacing Python's own.
         self._process = subprocess.Popen(  # noqa: S603
@@ -295,10 +297,13 @@ class _Launch:
 
     def ask_to_stop(self) -> None:
         """Have the recorder stop its command, as Ctrl+Break or SIGTERM would."""
-        # A second request would end the recorder before it saves the run.
-        if self._asked or self._done.is_set():
-            return
-        self._asked = True
+        # Before it has announced the run, the recorder may not handle a request yet.
+        self._known.wait(_STOP_WAIT)
+        with self._asking:
+            # A second request would end the recorder before it saves the run.
+            if self._asked or self._done.is_set():
+                return
+            self._asked = True
         try:
             self._process.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGTERM))
         except OSError:  # Such as a server without a console.
@@ -334,33 +339,65 @@ class Server:
         if archive and allowed:
             raise StoreError("--archive conflicts with --allow-run", code="invalid_input")
         self._command, self._root, self._archive = command, root, archive
+        for start in allowed:
+            # Windows ignores dots and spaces that end a name.
+            name = start[0].rstrip(". ").lower()
+            if sys.platform == "win32" and name.endswith((".bat", ".cmd")):
+                raise StoreError(
+                    f"--allow-run cannot permit the batch file {start[0]}: Windows can run"
+                    " its arguments as commands. Name the program it starts instead",
+                    code="invalid_input",
+                )
         self._allowed = [list(start) for start in allowed]
         self._tools = {**_TOOLS, **(_launch_tools(allowed) if allowed else {})}
         self._instructions = _INSTRUCTIONS + ("" if allowed else _IN_A_SHELL)
         self._launches: list[_Launch] = []
+        self._left = False
+        self._launching = threading.Lock()
 
     def serve(self, source: BinaryIO | None = None, sink: BinaryIO | None = None) -> int:
-        """Answer one message per line until *source* ends."""
+        """Answer one message per line until *source* ends.
+
+        Another thread answers, in order, so that this one sees the client leave
+        while a call still waits for its run.
+        """
         source = sys.stdin.buffer if source is None else source
         sink = sys.stdout.buffer if sink is None else sink
+        lines: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+        worker = threading.Thread(target=self._reply, args=(lines, sink), daemon=True)
+        worker.start()
         try:
             with supervise.stop_requests_interrupt():
                 for line in source:
-                    reply = self.answer(line) if line.strip() else None
-                    if reply is not None:
-                        text = json.dumps(reply, separators=(",", ":"))
-                        sink.write(text.encode("ascii") + b"\n")
-                        sink.flush()
+                    lines.put(line)
+                self._leave()
+                lines.put(None)
+                worker.join()
         except KeyboardInterrupt:
             return 130
         finally:
             self.close()
         return 0
 
-    def close(self) -> None:
-        """Stop the runs still going, which no client would be watching."""
+    def _reply(self, lines: queue.SimpleQueue[bytes | None], sink: BinaryIO) -> None:
+        while (line := lines.get()) is not None:
+            reply = self.answer(line) if line.strip() else None
+            if reply is not None:
+                text = json.dumps(reply, separators=(",", ":"))
+                with contextlib.suppress(OSError):  # The client may have left.
+                    sink.write(text.encode("ascii") + b"\n")
+                    sink.flush()
+
+    def _leave(self) -> None:
+        """Start no more runs, and ask those still going to stop."""
+        with self._launching:
+            self._left = True
         for launch in self._launches:
             launch.ask_to_stop()
+
+    def close(self) -> None:
+        """Stop the runs still going, which no client would be watching."""
+        self._leave()
         for launch in self._launches:
             launch.stop()
 
@@ -477,10 +514,12 @@ class Server:
             permitted = "; ".join(map(json.dumps, self._allowed))
             return _refused("invalid_input", f"the command must start with one of: {permitted}")
         options = _options({key: arguments[key] for key in arguments if key != "command"})
-        launch = _Launch(
-            ["run", "--json-errors", "--announce", f"--root={self._root}", *options, "--", *command]
-        )
-        self._launches.append(launch)
+        argv = ["run", "--json-errors", "--announce", f"--root={self._root}", *options, "--"]
+        with self._launching:
+            if self._left:
+                return _refused("invalid_state", "the client has disconnected")
+            launch = _Launch([*argv, *command])
+            self._launches.append(launch)
         return launch.report(_FIRST_WAIT)
 
     def _running(self, action: str, run: str, seconds: int = _LONGEST_WAIT) -> dict:

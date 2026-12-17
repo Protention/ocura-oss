@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -225,11 +226,38 @@ class McpLaunchTests(unittest.TestCase):
         self.assertTrue(Store(self.root).verify_state().ok)
 
     def test_a_run_still_going_is_stopped_when_the_client_leaves(self):
+        sink = io.BytesIO()
+
+        def call(name, **arguments):
+            params = {"name": name, "arguments": arguments}
+            request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+            return json.dumps(request).encode()
+
+        def client():
+            yield call("run", command=[*self.start, "long", "600"])
+            while not sink.getvalue().endswith(b"\n"):
+                time.sleep(0.01)
+            started = json.loads(json.loads(sink.getvalue())["result"]["content"][0]["text"])
+            yield call("wait", run=started["run_id"])
+            yield call("run", command=[*self.start, "late", "0"])
+
         with mock.patch.object(mcp, "_FIRST_WAIT", 0):
-            started = self.result("run", command=[*self.start, "long", "600"])[0]
-        self.server.serve(io.BytesIO(), io.BytesIO())
-        record = Store(self.root).load_run(started["run_id"])
-        self.assertEqual(record.outcome.value, "interrupted")
+            self.server.serve(client(), sink)
+        _, waited, late = (
+            json.loads(json.loads(line)["result"]["content"][0]["text"])
+            for line in sink.getvalue().splitlines()
+        )
+        # Leaving ends the wait at once, and nothing starts after it.
+        self.assertEqual(waited.get("outcome"), "interrupted")
+        self.assertEqual(late["error"]["code"], "invalid_state")
+        (listed,) = Store(self.root).list_runs().runs
+        self.assertEqual((listed.run.id, listed.run.outcome), (waited["run_id"], "interrupted"))
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows runs these through cmd.exe")
+    def test_batch_files_are_refused_because_their_arguments_could_run_commands(self):
+        for name in ("train.bat", r".\Train.CMD", "train.bat. "):
+            with self.assertRaisesRegex(StoreError, "batch file"):
+                mcp.Server(cli.main, self.root, allowed=[[name, "fast"]])
 
 
 if __name__ == "__main__":
