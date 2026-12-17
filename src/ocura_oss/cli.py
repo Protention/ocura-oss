@@ -20,6 +20,7 @@ from ocura_oss import (
     api,
     branching,
     demo,
+    extensions,
     logstorage,
     mcp,
     model,
@@ -85,6 +86,12 @@ class _ArgumentParser(argparse.ArgumentParser):
 
 def main(argv: Sequence[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
+    command_tail: list[str] = []
+    if raw[:1] == ["ext"]:
+        # What follows the command's name is its own, including --help and --.
+        named = (place for place, token in enumerate(raw[1:], 2) if not token.startswith("-"))
+        end = next(named, len(raw))
+        raw, command_tail = raw[:end], raw[end:]
     separator = raw.index("--") if "--" in raw else len(raw)
     options = raw[:separator]
     json_errors = "--json-errors" in options
@@ -92,7 +99,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     # after the subcommand without letting a subparser default overwrite it.
     raw = [token for token in options if token != "--json-errors"] + raw[separator:]
     parser = _build_parser(json_errors=json_errors)
-    command_tail: list[str] = []
     is_run = bool(raw and raw[0] == "run")
     try:
         if is_run:
@@ -769,6 +775,26 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         " such as 'python train.py'. They run with your permissions; may be repeated",
     )
 
+    ext_parser = subparsers.add_parser(
+        "ext",
+        help="run a command that another installed package adds (experimental)",
+        usage="%(prog)s --list [--json]\n       %(prog)s [--debug] NAME [ARGUMENT ...]",
+        description=(
+            "Runs a command that an installed Python package registers for ocura-oss. It is"
+            " that package's code and runs with your permissions, so review a package before"
+            " you install it. Listing reads package metadata only. Arguments after NAME go to"
+            " the command."
+        ),
+    )
+    ext_parser.add_argument("name", nargs="?", metavar="NAME", help=argparse.SUPPRESS)
+    ext_parser.add_argument("--list", action="store_true", help="list the installed commands")
+    ext_parser.add_argument("--json", action="store_true", help="print the list as JSON")
+    ext_parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="print the traceback of a command that fails; it can contain private values",
+    )
+
     for read_parser in (
         mcp_parser,
         pathways_parser,
@@ -834,6 +860,8 @@ def _dispatch(args: argparse.Namespace, command_tail: list[str]) -> int:
         return _demo(args)
     if name == "settings":
         return _settings(args)
+    if name == "ext":
+        return _ext(args, command_tail)
     if name == "mcp":
         root = store.resolve_root(args.root)  # Fixed now, whatever the client does later.
         allowed = [mcp.words(text) for text in args.allow_run]
@@ -933,6 +961,24 @@ def _settings(args: argparse.Namespace) -> int:
         source = "project" if key in stored else "default or environment"
         print(f"{key}: {value} ({source})")
     return EXIT_OK
+
+
+def _ext(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
+    if args.list == (args.name is not None):
+        raise StoreError("give a command's name, or --list", code="invalid_input")
+    if args.name is not None:
+        return extensions.run(args.name, command_tail, debug=args.debug)
+    commands = extensions.installed()
+    if args.json:
+        rows = [{"name": name, "providers": found} for name, found in commands.items()]
+        _emit_json({"commands": rows})
+        return 0
+    for name, found in commands.items():
+        conflict = "  (conflict: uninstall all but one)" if len(found) > 1 else ""
+        print(_one_line(f"{name}  {', '.join(found)}{conflict}"))
+    if not commands:
+        print("no installed package adds a command")
+    return 0
 
 
 def _emit_json(payload: dict) -> None:

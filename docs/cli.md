@@ -44,6 +44,7 @@ Commands run against one project root. Unless `--root PATH` is supplied, the roo
 | `compress` | Compress eligible finalized captured logs losslessly |
 | `decompress` | Restore finalized compressed logs to their original bytes |
 | `mcp` | Serve the ledger to an AI agent over the Model Context Protocol |
+| `ext` | Run a command that another installed package adds |
 | `demo` | Run the complete workflow in a new retained directory |
 
 Run `ocura-oss COMMAND --help` for command-specific help, and `ocura-oss --version` to print the installed version.
@@ -1136,6 +1137,57 @@ the client chooses the remaining arguments, and a client that can also edit
 `train.py` can run anything. Allowing only `python` permits any Python code.
 `--allow-run` conflicts with `--archive`.
 
+## `ext`
+
+Run a command that another installed Python package adds. This is experimental: the
+interface may change before 1.0.
+
+```text
+ocura-oss ext --list [--json]
+ocura-oss ext [--debug] NAME [ARGUMENT ...]
+```
+
+A package adds a command by registering a function in its `pyproject.toml`:
+
+```toml
+[project.entry-points."ocura_oss.commands.v1"]
+failures = "my_package:failures"
+```
+
+The function takes the arguments after the name and returns an exit status from 0 to
+255, or `None` for 0. This one prints the stderr of the failed runs you name, after
+checking each log against its record:
+
+```python
+import sys
+
+from ocura_oss import Store
+
+
+def failures(argv: list[str]) -> int:
+    store = Store(".")
+    for key in argv:
+        record = store.load_run(store.resolve_id(key, "run"))
+        if record.outcome.value == "failed":
+            print(record.id)
+            log = store.read_verified_log(record.id, stream="stderr")
+            sys.stdout.write(log.decode(errors="replace"))
+    return 0
+```
+
+With the package installed beside Ocura OSS, `ocura-oss ext failures RUN_A RUN_B` runs
+it. Everything after the name goes to the command, including `--help`.
+
+`--list` shows each command and the package and version that provide it, from package
+metadata alone. A name that two packages provide runs neither. A command that raises an
+exception exits 70 and prints the exception's type; `--debug` before the name prints the
+traceback, which can contain private values. An error from Ocura OSS itself, such as an
+unknown run ID, is reported as usual and exits 2, as does an unknown name.
+
+A command is the package's own code. It runs with your permissions and can read the
+ledger, use the network, or start programs, so review a package before you install it.
+`ocura-oss mcp` does not offer these commands.
+
 ## `demo`
 
 Run the complete workflow in a new retained directory.
@@ -1186,6 +1238,7 @@ The document contains the resolved `root`, an ordered `steps` array, and the com
 | 1 | `run` | Child failed or was interrupted and terminal evidence was recorded |
 | 2 | all | Invalid input, missing or invalid state, verification failure, or demo failure |
 | 3 | `run` | Child could not launch and launch-failed evidence was recorded |
+| 70 | `ext` | The other package's command broke; otherwise `ext` returns that command's status |
 
 Argument parsing errors also use status 2.
 
