@@ -1100,8 +1100,8 @@ problems returns its report without `isError`.
 Of these tools, only `note` and `tag` change anything, and only a run's editable note;
 a server started with `--archive` refuses them. The others are marked read-only for
 clients that ask before a change. The server does not offer `branch`, `recover`, or
-`settings`. It answers one request at a time, so a `verify` of a large ledger delays the
-requests behind it. It speaks protocol revision 2026-07-28 and the `initialize`
+`settings`. It answers these requests one at a time, so a `verify` of a large ledger
+delays the ones behind it. It speaks protocol revision 2026-07-28 and the `initialize`
 handshake of 2025-11-25 and earlier.
 
 ### Let a client record runs
@@ -1123,11 +1123,12 @@ program it starts instead. The server adds three tools:
 | --- | --- | --- |
 | `run` | `command` (array), `from`, `reason`, `pathway`, `param` (a list), `substitute`, `observe`, `context` | The [`run`](#run) result, or the run's IDs and `"state": "running"` after 10 seconds |
 | `wait` | `run`, `seconds` (0 to 50, default 50) | The same, for a run this server started |
-| `stop` | `run` | The result of the stopped run, recorded as `interrupted` |
+| `stop` | `run` | The result of the stopped run, recorded as `interrupted`, or `"state": "stopping"` if saving its output takes longer than 15 seconds |
 
 A command that fails is a result, so it does not set `isError`. Until a run finishes,
 `attempts` lists it, and `show` and `logs` cannot read it. Runs still going when the
-client disconnects are stopped and recorded as `interrupted`.
+client disconnects are stopped and recorded as `interrupted`. These three tools neither
+wait for other requests nor hold them up, so a `stop` takes effect during a `wait`.
 
 The command runs in the project root, without a shell and with no input, as the user
 who started the server. `--allow-run` limits which command starts, not what it does:

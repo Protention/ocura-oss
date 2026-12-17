@@ -46,7 +46,7 @@ _INSTRUCTIONS = (
 _IN_A_SHELL = " To record a run, use `ocura-oss run` in a shell."
 _FIRST_WAIT = 10  # Seconds `run` waits before it reports a command as running.
 _LONGEST_WAIT = 50  # Many clients give up on a request after 60 seconds.
-_STOP_WAIT = 15  # The recorder gives a command up to ten seconds to end.
+_STOP_WAIT = 15  # Seconds to wait for a stopped run, whose command has ten to end.
 _LOG_LIMIT = 64 * 1024
 _TYPES = {"string": str, "integer": int, "boolean": bool, "array": list}
 _POSITIONAL = ("run", "text", "tags", "runs")  # Arguments the commands take as positionals.
@@ -293,7 +293,8 @@ class _Launch:
         if self._done.wait(seconds):
             return _content(json.dumps(self._result), failed="error" in self._result)
         self._known.wait()
-        return _content(json.dumps({**self.ids, "state": "running"}))
+        state = "stopping" if self._asked else "running"
+        return _content(json.dumps({**self.ids, "state": state}))
 
     def ask_to_stop(self) -> None:
         """Have the recorder stop its command, as Ctrl+Break or SIGTERM would."""
@@ -310,11 +311,9 @@ class _Launch:
             self._process.kill()
 
     def stop(self) -> dict:
+        """Stop the command. Its recorder may take longer to save a large log."""
         self.ask_to_stop()
-        if not self._done.wait(_STOP_WAIT):
-            self._process.kill()
-        self._done.wait()
-        return self.report(0)
+        return self.report(_STOP_WAIT)
 
 
 class _Rejected(Exception):
@@ -353,40 +352,62 @@ class Server:
         self._instructions = _INSTRUCTIONS + ("" if allowed else _IN_A_SHELL)
         self._launches: list[_Launch] = []
         self._left = False
-        self._launching = threading.Lock()
+        self._launching, self._sending = threading.Lock(), threading.Lock()
 
     def serve(self, source: BinaryIO | None = None, sink: BinaryIO | None = None) -> int:
         """Answer one message per line until *source* ends.
 
-        Another thread answers, in order, so that this one sees the client leave
-        while a call still waits for its run.
+        Other threads answer, so that this one sees the client leave. A call that can
+        wait for a run has its own and holds up nothing; the rest are answered in order.
         """
         source = sys.stdin.buffer if source is None else source
         sink = sys.stdout.buffer if sink is None else sink
         lines: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
-        worker = threading.Thread(target=self._reply, args=(lines, sink), daemon=True)
-        worker.start()
+
+        def work() -> None:
+            while (line := lines.get()) is not None:
+                self._reply(line, sink)
+
+        def start(target: Callable[..., None], *arguments: object) -> threading.Thread:
+            thread = threading.Thread(target=target, args=arguments, daemon=True)
+            thread.start()
+            return thread
+
+        threads = [start(work)]
         try:
             with supervise.stop_requests_interrupt():
                 for line in source:
-                    lines.put(line)
+                    if self._can_wait(line):
+                        threads = [item for item in threads if item.is_alive()]
+                        threads.append(start(self._reply, line, sink))
+                    else:
+                        lines.put(line)
                 self._leave()
                 lines.put(None)
-                worker.join()
+                for thread in threads:
+                    thread.join()
         except KeyboardInterrupt:
             return 130
         finally:
             self.close()
         return 0
 
-    def _reply(self, lines: queue.SimpleQueue[bytes | None], sink: BinaryIO) -> None:
-        while (line := lines.get()) is not None:
-            reply = self.answer(line) if line.strip() else None
-            if reply is not None:
-                text = json.dumps(reply, separators=(",", ":"))
-                with contextlib.suppress(OSError):  # The client may have left.
-                    sink.write(text.encode("ascii") + b"\n")
-                    sink.flush()
+    def _can_wait(self, line: bytes) -> bool:
+        """Whether *line* calls a tool that can wait for a run."""
+        try:
+            called = json.loads(line)["params"]["name"]
+        except (ValueError, RecursionError, LookupError, TypeError):
+            return False
+        return called in ("run", "wait", "stop")
+
+    def _reply(self, line: bytes, sink: BinaryIO) -> None:
+        reply = self.answer(line) if line.strip() else None
+        if reply is not None:
+            text = json.dumps(reply, separators=(",", ":"))
+            # The client may have left.
+            with self._sending, contextlib.suppress(OSError):
+                sink.write(text.encode("ascii") + b"\n")
+                sink.flush()
 
     def _leave(self) -> None:
         """Start no more runs, and ask those still going to stop."""

@@ -225,8 +225,13 @@ class McpLaunchTests(unittest.TestCase):
             self.assertTrue(self.result("wait", **arguments)[1])
         self.assertTrue(Store(self.root).verify_state().ok)
 
-    def test_a_run_still_going_is_stopped_when_the_client_leaves(self):
+    def served(self, *names, answered):
+        """Start a long run, call *names* on it, and leave after *answered* replies."""
         sink = io.BytesIO()
+
+        def replies():
+            lines = sink.getvalue().splitlines()
+            return [json.loads(json.loads(x)["result"]["content"][0]["text"]) for x in lines]
 
         def call(name, **arguments):
             params = {"name": name, "arguments": arguments}
@@ -235,23 +240,29 @@ class McpLaunchTests(unittest.TestCase):
 
         def client():
             yield call("run", command=[*self.start, "long", "600"])
-            while not sink.getvalue().endswith(b"\n"):
+            while not replies():
                 time.sleep(0.01)
-            started = json.loads(json.loads(sink.getvalue())["result"]["content"][0]["text"])
-            yield call("wait", run=started["run_id"])
-            yield call("run", command=[*self.start, "late", "0"])
+            for name in names:
+                yield call(name, run=replies()[0]["run_id"])
+            while len(replies()) < answered:
+                time.sleep(0.01)
 
         with mock.patch.object(mcp, "_FIRST_WAIT", 0):
             self.server.serve(client(), sink)
-        _, waited, late = (
-            json.loads(json.loads(line)["result"]["content"][0]["text"])
-            for line in sink.getvalue().splitlines()
-        )
-        # Leaving ends the wait at once, and nothing starts after it.
+        return replies()
+
+    def test_a_stop_is_not_held_up_by_a_wait(self):
+        _, *ended = self.served("wait", "stop", answered=3)
+        self.assertEqual([reply.get("outcome") for reply in ended], ["interrupted"] * 2)
+
+    def test_a_run_still_going_is_stopped_when_the_client_leaves(self):
+        started, waited = self.served("wait", answered=1)
         self.assertEqual(waited.get("outcome"), "interrupted")
+        # Nothing starts once the client has left.
+        late = self.result("run", command=[*self.start, "late", "0"])[0]
         self.assertEqual(late["error"]["code"], "invalid_state")
         (listed,) = Store(self.root).list_runs().runs
-        self.assertEqual((listed.run.id, listed.run.outcome), (waited["run_id"], "interrupted"))
+        self.assertEqual((listed.run.id, listed.run.outcome), (started["run_id"], "interrupted"))
 
     @unittest.skipUnless(sys.platform == "win32", "only Windows runs these through cmd.exe")
     def test_batch_files_are_refused_because_their_arguments_could_run_commands(self):
