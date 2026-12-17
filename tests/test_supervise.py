@@ -227,6 +227,29 @@ class RecorderTests(unittest.TestCase):
                 self.assertEqual(self.store.list_attempts(), [])
                 self.assertTrue(self.store.verify_state().ok)
 
+    def test_a_stop_request_during_launch_is_recorded_once_the_command_is_held(self):
+        launch = supervise.Tether.launch
+        for command, started in (
+            ([sys.executable, "-c", BEAT, self.beat], True),
+            (["absent"], False),
+        ):
+            processes = []
+
+            def stopped_midway(tether, *arguments, processes=processes, **options):
+                signal.raise_signal(signal.SIGINT)
+                processes.append(launch(tether, *arguments, **options))
+                return processes[-1]
+
+            with (
+                self.subTest(started=started),
+                mock.patch.object(supervise.Tether, "launch", stopped_midway),
+            ):
+                result = api.run([str(part) for part in command], root=self.root)
+                self.assertEqual(result.record.outcome.value, "interrupted")
+                self.assertEqual([item.poll() is None for item in processes], [False] * started)
+                self.assertEqual(self.store.list_attempts(), [])
+                self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+
     def test_interrupts_while_polling_are_caught_wherever_they_land(self):
         class Polling:
             stdout = stderr = None

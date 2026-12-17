@@ -315,13 +315,13 @@ With streamed CLI output, an inherited output stream left open by a child can ke
 
 `ocura-oss run` treats a request to stop it as it treats the first Ctrl+C: it stops the command, records the run as `interrupted`, and exits with status 1. The requests are `SIGTERM` and `SIGHUP` on Linux and macOS, and Ctrl+Break on Windows. A signal the caller already ignores stays ignored, so a run started under `nohup` survives its terminal. On Windows, stopping the command also ends the processes it started; on Linux and macOS only the command itself is signaled.
 
-The Python `run()` function installs no signal handlers. It records an interruption when `KeyboardInterrupt` is raised in the calling thread, so a program that wants the same behavior can set `signal.default_int_handler` for those signals.
+The Python `run()` function installs no lasting signal handlers: it holds back a `KeyboardInterrupt` only while the command is being launched. It records an interruption when `KeyboardInterrupt` is raised in the calling thread, so a program that wants the same behavior can set `signal.default_int_handler` for those signals.
 
 A recorder that is killed outright records nothing, and its attempt becomes `abandoned`. What happens to the command depends on the operating system:
 
 | System | The command when its recorder is killed |
 | --- | --- |
-| Windows | The operating system ends it, together with the processes it started |
+| Windows | The operating system ends it, together with the processes it started. If the kill lands while the command is being created, a paused process that has run nothing can remain |
 | Linux | The kernel kills it; processes it started keep running |
 | macOS | It keeps running |
 

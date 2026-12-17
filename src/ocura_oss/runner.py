@@ -214,6 +214,7 @@ def run_command(
         storage_warnings: tuple[str, ...] = ()
         with (
             store._recording(attempt),
+            supervise.stops_held() as stopped,
             observe.reporting(reading) as launch,
             contextlib.ExitStack() as logs,
         ):
@@ -250,6 +251,7 @@ def run_command(
                 mirror,
                 launch,
                 None if started is None else lambda: started(attempt),
+                stopped,
             )
             logs.close()
             duration = max(counter() - started_counter, 0.0)
@@ -333,10 +335,12 @@ def _execute(
     mirror: bool,
     launch: observe.Launch | None = None,
     started: Callable[[], None] | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> tuple[int | None, str | None, bool]:
     """Launch the process, drain its output, and normalize how it ended.
 
-    A missing log handle means that stream is not retained. Returns
+    A missing log handle means that stream is not retained. *stopped* says whether a
+    stop request was held back during the launch, and holds back no more. Returns
     ``(return_code, launch_category, interrupted)``.
     """
     echo_out = getattr(sys.stdout, "buffer", None) if mirror else None
@@ -356,7 +360,7 @@ def _execute(
             shell=False,
         )
     except (OSError, ValueError) as exc:
-        return None, categorize_launch_error(exc), False
+        return None, categorize_launch_error(exc), stopped()
     if launch is not None:
         launch.process = process.pid
 
@@ -380,6 +384,8 @@ def _execute(
             thread.start()
 
     try:
+        if stopped():
+            raise KeyboardInterrupt
         if started is not None:
             started()
         return_code = _wait_for(process)
