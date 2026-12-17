@@ -447,7 +447,7 @@ class Server:
         if name in ("wait", "stop"):
             return self._running(str(name), **arguments)
         if name == "logs":
-            arguments = {"tail": 100, **arguments}
+            arguments.setdefault("tail", 100)
         argv = [str(name), "--json-errors", f"--root={self._root}"]
         if self._archive:
             argv.append("--archive")

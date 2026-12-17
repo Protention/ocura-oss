@@ -899,7 +899,10 @@ class Store:
         found = None if scan else self._index()
         if found is not None:
             with contextlib.suppress(index.Unavailable):
-                rows = [(*row[:3], json.loads(row[3])) for row in found.runs()]
+                rows = [
+                    (run_id, pathway, result, json.loads(values))
+                    for run_id, pathway, result, values in found.runs()
+                ]
         if rows is None:
             records = self._iter_typed(self.runs_dir, "run", model.run_from_payload)
             rows = [
