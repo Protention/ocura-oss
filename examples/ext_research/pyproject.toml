@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ocura-research-commands"
+version = "0.1.0"
+description = "Example ocura-oss ext commands: record the machine, tabulate runs."
+requires-python = ">=3.11"
+dependencies = ["ocura-oss>=0.10"]
+
+[tool.setuptools]
+py-modules = ["ocura_research"]
+
+[project.entry-points."ocura_oss.commands.v1"]
+hardware = "ocura_research:hardware"
+table = "ocura_research:table"

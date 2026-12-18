@@ -1,0 +1,7 @@
+["train.py"]
+lr = "argparse:lr"
+cpus = "env:HW_CPUS"
+machine = "env:HW_MACHINE"
+system = "env:HW_SYSTEM"
+gpus = "env:HW_GPUS"
+gpu = "env:HW_GPU"

@@ -13,6 +13,7 @@ Install the matching release from PyPI as shown below.
 | [Autoregressive training](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md) | Compare a baseline with a longer training run and reconstruct the report | PyTorch or JAX; optional Ray |
 | [Dream replay](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/dream_replay/README.md) | Collect training history, replay fixed allocation policies, and run a selected policy | CPU PyTorch for training |
 | [Dream RSI](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/dream_rsi/README.md) | Explore training with agents, replay policies, and retain redeployment evidence | CPU PyTorch for training; signed-in Codex CLI for live agent calls |
+| [Research `ext` commands](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/ext_research/README.md) | Record the machine each run used and tabulate runs through `ocura-oss ext` | None beyond Python and Ocura; `nvidia-smi` for GPU facts |
 
 Start with [installation](#install-and-try), then follow one guide. The
 [use-case guide](https://github.com/Protention/ocura-oss/blob/examples/0.10/docs/use-cases.md) compares the workflows and also links the

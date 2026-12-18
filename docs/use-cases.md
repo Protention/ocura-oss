@@ -25,6 +25,7 @@ those formats.
 | [Compare autoregressive training](../examples/autoregressive/README.md) | What changed between the baseline and a longer training run? | PyTorch or JAX; optional Ray |
 | [Replay fixed training policies](../examples/dream_replay/README.md) | How can a caller select an allocation policy from recorded training history? | CPU PyTorch for training; no remote agent |
 | [Dream-RSI adaptation](../examples/dream_rsi/README.md) | How can an application retain evidence for training exploration and policy replay? | CPU PyTorch for training and a signed-in Codex CLI for live agent calls |
+| [Record the machine with `ext` commands](../examples/ext_research/README.md) | Which machine ran each run, and which runs share one? | Python and Ocura; `nvidia-smi` for GPU facts |
 | [Inspect an existing history](../examples/history/README.md) | What happened in this ledger, including failed or unfinished work? | Python and Ocura |
 
 ## A development handoff
