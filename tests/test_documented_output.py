@@ -15,7 +15,7 @@ from pathlib import Path
 from ocura_oss import cli
 
 REPO = Path(__file__).resolve().parents[1]
-DOCUMENTS = ("README.md", "docs/index.md")
+DOCUMENTS = ("docs/index.md",)  # The example catalog keeps its own README.md.
 BLOCK = re.compile(r"```text\n(comparison: .*?)```", re.DOTALL)
 
 
@@ -71,7 +71,6 @@ class DocumentedCompareOutputTests(unittest.TestCase):
             text = (REPO / name).read_text(encoding="utf-8")
             example = text.split("### Did the program use the label?", 1)[1]
             examples.append(example.split("```python\n", 1)[1].split("```", 1)[0])
-        self.assertEqual(examples[0], examples[1])
         with tempfile.TemporaryDirectory() as temporary:
             done = subprocess.run(
                 [sys.executable, "-c", examples[0]],
