@@ -32,7 +32,9 @@ them to observed values with `env:` sources:
 | `HW_GPU` | Name and memory of the first, such as `NVIDIA A100-SXM4-40GB, 40960 MiB` |
 
 It then calls `ocura_oss.run(command, observe=True, mirror=True)`, so the run
-inherits the variables and records the ones that are mapped. On a machine
+inherits the variables and records the ones that are mapped. The recorded
+command needs its own section in `ocura-oss.toml`, such as `["train.py"]`;
+without one, `hardware` refuses to record it and exits 2. On a machine
 without `nvidia-smi`, the GPU variables are unset and the run records them as
 not observed. The GPU path has been tested only with a stand-in `nvidia-smi`,
 not on real GPU hardware.
