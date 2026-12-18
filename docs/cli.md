@@ -504,7 +504,7 @@ match. Repeat it to require several:
 
 | Filter | Keeps |
 | --- | --- |
-| `lr=1e-5..3e-4` | A number in the range, ends included. `lr=..3e-4` and `lr=1e-5..` leave one end open |
+| `lr=1e-5..3e-4` | A number in the range. An end counts as a single value does, so a `float32` that reports `0.0003000000142492354` is inside. `lr=..3e-4` and `lr=1e-5..` leave one end open |
 | `lr=3e-4~5%` | A number within 5% of 3e-4 |
 | `dropout=0.1` | The same number to six significant digits, so a `float32` that reports `0.10000000149011612` matches |
 | `batch=32,64` | Any of these. Whole numbers match exactly, so `batch=32` does not match 33, but does match `32.0` |
