@@ -11,7 +11,7 @@ prints the same value can put it into both logs and terminal scrollback.
 `--no-capture --quiet` prevents Ocura OSS from saving or streaming that output.
 It still records arguments and labels.
 
-The **checkout build** adds the following controls after 0.9.0.
+Version 0.10.0 adds the following controls.
 
 - Use `run --minimal` on the unlabeled default pathway when the outcome and
   timing suffice. The recorder masks all command tokens before journaling and
@@ -35,7 +35,7 @@ and [OWASP's guidance on data to exclude from logs](https://cheatsheetseries.owa
 ## Check access and retention
 
 Use a private project directory and check who can read `.ocura-oss/`, its
-backups and the system temporary directory. The checkout build requests owner
+backups and the system temporary directory. Version 0.10.0 and later request owner
 access for new directories (`0700`) and new POSIX records, logs and index files
 (`0600`). Existing directories and files keep their permissions. On Windows,
 file access depends on directory permissions. Python added restricted directory
