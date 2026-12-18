@@ -6,13 +6,18 @@ environment; this version is the copy installed for the Python running the scrip
 The ledger must stay usable from both until it is upgraded.
 """
 
+import contextlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import venv
 from pathlib import Path
+from unittest.mock import patch
+
+from ocura_oss import Store, index, run
 
 ENVIRONMENT = {
     key: value
@@ -29,6 +34,19 @@ def schemas(root: Path) -> set[int]:
         for path in records
         if path.name != "settings.json"
     }
+
+
+def interrupt_recording(root: Path, command: list[str], *, minimal: bool) -> Path:
+    """Leave the real journal after launch, just before saving the run."""
+    with patch.object(Store, "_save_run", side_effect=KeyboardInterrupt):
+        try:
+            run(command, root=root, minimal=minimal, observe=not minimal)
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("recording was not interrupted")
+    (attempt,) = (root / ".ocura-oss" / "attempts").glob("*.json")
+    return attempt
 
 
 def main(release: str) -> None:
@@ -64,10 +82,14 @@ def main(release: str) -> None:
             workload = ["--", sys.executable, "-c", f"print({value})"]
             return result(version, "run", *origin, *workload)
 
-        def check(version: tuple[str, ...], runs: list[dict]) -> None:
+        def check(
+            version: tuple[str, ...], runs: list[dict], *, minimal: tuple[str, ...] = ()
+        ) -> None:
             assert result(version, "verify")["status"] == "ok"
             listed = [item["id"] for item in result(version, "runs", "--all")["runs"]]
-            assert listed == [item["run_id"] for item in runs], listed
+            assert [key for key in listed if key in minimal] == list(minimal), listed
+            logged = [key for key in listed if key not in minimal]
+            assert logged == [item["run_id"] for item in runs], listed
             for value, item in enumerate(runs, 1):
                 assert text(version, "logs", item["run_id"]).split() == [str(value)]
 
@@ -78,22 +100,95 @@ def main(release: str) -> None:
 
         # This version records into the earlier release's ledger and leaves it readable there.
         runs.append(record(new, runs[-1], "2"))
-        text(new, "note", runs[0]["run_id"], "kept")  # The release ignores notes.
+        text(new, "note", runs[0]["run_id"], "kept")
         check(new, runs)
         assert schemas(root) == written, schemas(root)
         assert (root / ".ocura-oss" / "index.sqlite").is_file()
         check(old, runs)
+        # Each version must also cope with an index that the other one started.
+        database = root / ".ocura-oss" / index.FILE_NAME
+        for first, second in ((old, new), (new, old)):
+            database.unlink(missing_ok=True)
+            check(first, runs)
+            check(second, runs)
+            with contextlib.closing(sqlite3.connect(database)) as connection:
+                assert connection.execute("PRAGMA user_version").fetchone() == (index.LAYOUT,)
         runs.append(record(old, runs[-1], "3"))
         (work / "manifest").write_text(text(old, "manifest"), encoding="utf-8")
         check(new, runs)
         text(new, "verify", "--against", str(work / "manifest"))
+        pair = result(new, "compare", runs[0]["run_id"], runs[2]["run_id"])
+        assert pair["output"]["stdout"]["changed"] is True, pair
+        assert pair["relationship"] == "no_direct_branch", pair
+
+        (root / "train.py").write_text("print(4)\n", encoding="utf-8")
+        (root / "ocura-oss.toml").write_text(
+            '["train.py"]\nbatch = "arg:--batch"\n', encoding="utf-8"
+        )
+        command = [sys.executable, "train.py", "--batch", "8"]
+        if written == {3}:
+            refused = subprocess.run(
+                [*new, "run", "--json-errors", "--observe", "--", *command],
+                cwd=root,
+                env=ENVIRONMENT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            assert refused.returncode == 2 and "--no-observe" in refused.stderr, refused
+            assert json.loads(refused.stdout)["error"]["execution"] == "not_started"
+        runs.append(result(new, "run", "--no-observe", "--", *command))
+        assert "observation_counts" not in runs[-1] and schemas(root) == written
+        check(old, runs)
+
+        # The earlier release must read and recover minimal attempts without
+        # seeing the command text, creating output logs or upgrading history.
+        quiet = result(new, "run", "--minimal", "--", *command)
+        pending = interrupt_recording(root, command, minimal=True)
+        assert "train.py" not in pending.read_text("utf-8")
+        result(old, "recover")
+        assert not pending.exists()
+        for run_id, status in ((quiet["run_id"], "passed"), (pending.stem, "abandoned")):
+            saved = result(old, "show", run_id, "--command")["run"]
+            assert saved["outcome"] == status
+            assert saved["command"] == ["<masked>"] * len(command)
+            assert saved["output_capture"] == "none" and saved["stdout_log"] is None
+            assert saved["stderr_log"] is None
+        assert schemas(root) == written
+        assert result(old, "verify")["status"] == result(new, "verify")["status"] == "ok"
 
         # Upgrading keeps every run and its ID, and leaves all records in one schema.
         text(new, "settings", "upgrade=overwrite")
-        runs.append(record(new, runs[-1], "4"))
-        check(new, runs)
+        runs.append(record(new, runs[-1], "5"))
+        check(new, runs, minimal=(quiet["run_id"], pending.stem))
         assert len(schemas(root)) == 1, schemas(root)
         assert result(new, "show", runs[0]["run_id"])["note"]["text"] == "kept"
+
+        # An older reader must not turn a mapped attempt into a run without its values.
+        attempt = interrupt_recording(root, command, minimal=False)
+        journal = attempt.read_bytes()
+        recovery = subprocess.run(
+            [*old, "recover"],
+            cwd=root,
+            env=ENVIRONMENT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert recovery.returncode == 2, recovery
+        if written == {4}:
+            assert "observed-recovery" in recovery.stderr, recovery
+        assert attempt.read_bytes() == journal
+        assert not (root / ".ocura-oss" / "runs" / attempt.name).exists()
+        result(new, "recover")
+        saved = result(new, "show", attempt.stem)["run"]
+        assert saved["outcome"] == "abandoned" and saved["observed"]["batch"]["value"] == "8"
+        assert text(new, "logs", attempt.stem).strip() == "4"
+        assert result(new, "verify")["status"] == "ok"
+        if written == {4}:
+            assert result(old, "verify")["status"] == "ok"
+            assert result(old, "show", attempt.stem)["run"]["outcome"] == "abandoned"
+            assert result(new, "show", attempt.stem)["run"] == saved
     print(f"ledger shared with ocura-oss {release}: passed")
 
 

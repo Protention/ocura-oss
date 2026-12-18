@@ -1,6 +1,6 @@
 # Names before 0.8
 
-Version 0.9.0.
+Version 0.10.0.
 
 A **ledger** identifies the project-local state. A **run record** retains one
 command attempt and its outcome. A **branch point** identifies terminal evidence

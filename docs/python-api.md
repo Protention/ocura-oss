@@ -1,6 +1,6 @@
 # Python API reference
 
-Version 0.9.0.
+Version 0.10.0.
 
 Version 0.7 adds opt-in compression, storage metadata, and conversion
 methods. See [log compression](autocompression.md).
@@ -148,6 +148,9 @@ run(
     substitute: bool = False,
     context: bool = False,
     context_files: Iterable[os.PathLike[str] | str] = (),
+    observe: bool = False,
+    observe_sha256: str | None = None,
+    minimal: bool = False,
 ) -> RunExecution
 ```
 
@@ -171,6 +174,9 @@ Run one trusted local command and record terminal evidence.
 | `substitute` | boolean | `False` | Replace `{KEY}` in command tokens with the value the run records for that key |
 | `context` | boolean | `False` | Record the platform and the git revision and dirty state at launch |
 | `context_files` | iterable of paths | `()` | Files whose size and SHA-256 are recorded at launch; relative paths are resolved against the project root |
+| `observe` | boolean | `False` | Enable project mappings on a schema 4 ledger. Requires a matching nonempty section. By default the mapping file is skipped, independently of `capture` |
+| `observe_sha256` | string or `None` | `None` | With `observe=True` require the reviewed SHA-256 of the exact mapping file before parsing it |
+| `minimal` | boolean | `False` | On the unlabeled default pathway, mask every command token and disable `capture` and `mirror` even if requested. Reject branching, labels, substitution, context and observations |
 
 #### Returns
 
@@ -187,6 +193,10 @@ Run one trusted local command and record terminal evidence.
 
 A `StoreError` for invalid parameter data or an operating-system failure is also a
 `ValidationError` or `OSError`, the type `run()` raised for it before.
+
+If observations are requested on a schema 3 ledger, `run` raises `StoreError` before
+creating a child or launching the workload. Use `observe=False` to keep working
+with an older reader. See [recovery across releases](state-and-verification.md#earlier-releases).
 
 Child command failures and launch failures are returned as run record outcomes rather than raised as exceptions.
 
@@ -220,9 +230,13 @@ execution failure can leave the child pathway in place, even with no run recorde
 imply that no child was created. Repeating the combined call creates another
 child; no automatic retry occurs. See [recovery guidance](automation.md#handle-uncertain-execution-without-duplicate-work).
 
-The child runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment, while the inherited environment remains outside recorded state.
+The child runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. With `observe=True`, mapped environment values can enter the record even if `capture=False`.
 
-Stdout and stderr are stored separately under `.ocura-oss/logs/`. With `capture=False`, no log files are written: the returned run record has `output_capture` set to `OutputCapture.NONE` and `None` in its six log fields, and `mirror=True` still streams the output.
+Stdout and stderr are stored separately under `.ocura-oss/logs/` by default. With `capture=False`, the record has `output_capture` set to `OutputCapture.NONE` and `None` in its six log fields. `mirror=True` still streams the output. With `minimal=True`, both capture and mirroring are disabled, even if requested.
+
+`repr(run(...))` omits command tokens, labels, observations and launch context.
+The fields on `result.record` still expose what was saved. Treat explicit
+inspection and serialization as sensitive, including in notebooks.
 
 Logs stay raw by default. With `compress=True`, or with the project's
 [`compress` setting](cli.md#settings) `on` and `compress` left as `None`, each captured log of at least
@@ -348,7 +362,7 @@ Comparison is a read-only operation over recorded state. For a child with more t
 
 `ComparisonState.READY` means every child has evidence. `PARTIAL` means at least one child lacks evidence. `NO_BRANCH` means the source has no child pathways.
 
-Parameter deltas contain inherited, added, and changed values.
+Parameter deltas contain inherited, added, changed and source-only values.
 
 #### Example
 
@@ -358,6 +372,30 @@ from ocura_oss import ComparisonState, compare
 result = compare("branch-point-<id>", root="experiment")
 if result.state is ComparisonState.PARTIAL:
     missing = [child.pathway_id for child in result.children if child.missing_evidence]
+```
+
+### `ocura_oss.compare_runs`
+
+```python
+compare_runs(
+    left_run_id: str,
+    right_run_id: str,
+    *,
+    root: os.PathLike[str] | str | None = None,
+) -> RunComparison
+```
+
+Pass the full IDs of two different finished runs. They may be earlier retries or
+have no branch in common. Their order is preserved. Invalid selection, missing
+terminal points, or failed record or log verification raises `StoreError`.
+Use `compare` to follow branches from a source.
+
+```python
+from ocura_oss import compare_runs
+
+pair = compare_runs(first.record.id, second.record.id, root=root)
+if pair.output["stderr"].changed is True:
+    print("Check stderr for", pair.left.id, pair.right.id)
 ```
 
 ### `ocura_oss.verify`
@@ -801,13 +839,27 @@ anything.
 store.list_runs(
     *, pathway_id: str | None = None, outcome: Outcome | None = None,
     after: str | None = None, limit: int | None = 100, tag: str | None = None,
+    observed: Iterable[str | ObservedFilter] = (),
 ) -> RunPage
 store.inspect_run(run_id: str) -> RunInspection
 ```
 
 `RunPage` contains `runs: tuple[ListedRun, ...]`, `next_after: str | None`,
-`unfinished_attempts: int`, and `newer_runs: int`, the number of runs left out because
-they need a later version to read. Each `ListedRun` holds `branch_point_id: str`,
+`unfinished_attempts: int` and `newer_runs: int` (runs that need a later reader).
+Each page also gives two counts across the query. `unmapped: int` counts runs
+missing a requested mapping. `unobserved: int` counts runs with all the mappings
+but at least one missing value. Other filters and known mismatches exclude
+runs from both counts. `observed` takes the filters
+that [`runs --observed`](cli.md#runs-and-show) does, such as `"lr=1e-5..3e-4"`, and
+a malformed one raises `StoreError` with code `invalid_input`.
+
+`RunPage.mixed_sources` and `RunPage.mixed_types` are sorted tuples of
+filtered keys whose mappings or recorded types differ among **returned runs
+on this page**. A typed and an untyped reading count as different here.
+`to_dict()` omits each empty tuple and converts nonempty tuples to lists.
+Use `limit=None` without a cursor to check all returned matches together.
+
+Each `ListedRun` holds `branch_point_id: str`,
 `run: RunSummary`, and the run's `tags: tuple[str, ...]`. `RunInspection` contains
 `record: RunRecord`, `pathway: Pathway`, `branch_point: BranchPoint | None`,
 `children: tuple[Pathway, ...]`, and `note: Note | None`. These result
@@ -1303,6 +1355,7 @@ RunRecord(
     output_capture: OutputCapture = OutputCapture.FULL,
     masked_arguments: tuple[int, ...] = (),
     context: RunContext | None = None,
+    observed: Mapping[str, Observed] | None = None,
 )
 ```
 
@@ -1331,6 +1384,7 @@ One recorded command attempt and its referenced output logs.
 | `output_capture` | `OutputCapture` | Whether stdout and stderr were retained as logs |
 | `masked_arguments` | tuple of integers | Ascending positions in `command` that hold the masked placeholder |
 | `context` | `RunContext` or None | Launch context, when it was requested |
+| `observed` | mapping of string to `Observed`, or None | Values and reasons from the requested mapping, or None when observation was off |
 
 Outcome, return code, and launch category must satisfy the invariants described by `run()`. An abandoned run record carries neither a return code nor a launch category.
 
@@ -1351,6 +1405,7 @@ Attempt(
     output_capture: OutputCapture = OutputCapture.FULL,
     masked_arguments: tuple[int, ...] = (),
     context: RunContext | None = None,
+    observed: Mapping[str, Observed] | None = None,
 )
 ```
 
@@ -1372,6 +1427,7 @@ One run that has started and is not yet finalized, as returned by `Store.list_at
 | `output_capture` | `OutputCapture` | Whether stdout and stderr are being retained as logs |
 | `masked_arguments` | tuple of integers | Ascending positions in `command` that hold the masked placeholder |
 | `context` | `RunContext` or None | Launch context, when it was requested |
+| `observed` | mapping of string to `Observed`, or None | Values and reasons from the requested mapping at launch, or None when observation was off |
 
 An attempt has no outcome, byte counts, or digests: its logs may still be growing.
 
@@ -1537,6 +1593,7 @@ ParameterDelta(
     inherited: Mapping[str, str],
     added: Mapping[str, str],
     changed: Mapping[str, Mapping[str, str]],
+    source_only: Mapping[str, str] = field(default_factory=dict),
 )
 ```
 
@@ -1549,15 +1606,116 @@ Declared parameter relationship between source and child values.
 | `inherited` | mapping of string to string | Keys present with the same value in source and child |
 | `added` | mapping of string to string | Keys present only in the child |
 | `changed` | nested string mapping | Changed keys, each with `source` and `child` values |
-
-Removed source keys are outside the parameter-delta representation.
+| `source_only` | mapping of string to string | Keys present only on the source |
 
 #### Methods
 
 | Method | Returns | Description |
 | --- | --- | --- |
-| `to_dict()` | dictionary | Deterministically sorted `inherited`, `added`, and `changed` mappings |
+| `to_dict()` | dictionary | Sorted `inherited`, `added`, and `changed` mappings, plus `source_only` when nonempty |
 | `phrase()` | string | Concise text summary, or `(none)` when the delta has no represented entries |
+
+### `ocura_oss.Observed`
+
+```python
+Observed(source: str, value: str | None, reason: str | None = None, type: str | None = None)
+```
+
+One [observed value](state-and-verification.md#observed-values). `source` is its mapping, such as `arg:--batch`. `value` is `None` when it could not be observed, and `reason` then says why. `type` is the Python type a file or program gave it, or `None`.
+
+### `ocura_oss.ObservedFilter`
+
+```python
+ObservedFilter(key: str, choices: tuple[str, ...] = (), low: str | None = None,
+               high: str | None = None, percent: str | None = None)
+ObservedFilter.parse(text: str) -> ObservedFilter
+```
+
+One filter for `Store.list_runs(observed=...)`. `parse` reads the forms that
+[`runs --observed`](cli.md#runs-and-show) takes and raises `ocura_oss.model.ValidationError` for any
+other. `matches(value)` says whether an observed value's text passes.
+
+### `ocura_oss.ObservedDelta`
+
+```python
+ObservedDelta(
+    changed: Mapping[str, Mapping[str, str]],
+    unchanged: Mapping[str, str],
+    unknown: Mapping[str, Mapping[str, str | None]],
+    remapped: tuple[str, ...],
+    contradicted: Mapping[str, Mapping[str, str]],
+)
+```
+
+How the values observed for two runs differ. See [`compare`](cli.md#command-and-context) for each field. `to_dict() -> dict` and `phrase() -> str` work as on `ParameterDelta`.
+
+### `ocura_oss.CommandDelta`
+
+```python
+CommandDelta(
+    changes: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...],
+    masked: bool,
+    absent_parameters: Mapping[str, str],
+)
+```
+
+How a child run's recorded command differs from its source run's. See [`compare`](cli.md#command-and-context) for what each part does and does not show.
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `changes` | tuple of pairs | Differing tokens as `(source, child)`; one side is empty for added or removed tokens |
+| `masked` | boolean | Whether either command has a masked token, whose values cannot be compared |
+| `absent_parameters` | mapping of string to string | Labels the child run added or changed whose values are not in its command |
+
+`to_dict(*, include_command=False)` and `phrase(*, include_command=False)` leave arguments out unless `include_command` is true.
+
+### `ocura_oss.ContextDelta`
+
+```python
+ContextDelta(
+    source_recorded: bool,
+    child_recorded: bool,
+    changed: Mapping[str, Mapping[str, str | None]],
+    both_dirty: bool,
+)
+```
+
+How the launch context two runs recorded differs.
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `source_recorded`, `child_recorded` | boolean | Whether that run recorded context |
+| `changed` | nested mapping | Differing facts, each with `source` and `child` values; empty unless both runs recorded context |
+| `both_dirty` | boolean | Whether both work trees had uncommitted changes, which are not compared |
+
+`to_dict() -> dict` and `phrase() -> str` work as on `ParameterDelta`.
+
+### `ocura_oss.StreamDelta`
+
+`StreamDelta(before_bytes: int | None, after_bytes: int | None, changed: bool | None)`
+describes the verified original bytes of one stream. If either run lacks
+capture, its byte count and `changed` are `None`. Two captured empty streams
+give `StreamDelta(0, 0, False)`. `to_dict()` returns the three fields and
+`phrase()` returns a text summary.
+
+### `ocura_oss.RunComparison`
+
+`compare_runs` returns a frozen result in caller order.
+
+| Attribute | Meaning |
+| --- | --- |
+| `left`, `right` | The two `RunSummary` objects |
+| `relationship` | `same_pathway`, `left_from_right`, `right_from_left`, or `no_direct_branch` |
+| `parameters`, `observed` | Mappings of categories to tuples of names as in the [two-run view](cli.md#two-specific-runs). `observed` is `None` without mappings |
+| `command` | `CommandDelta` with token differences, or `None` if either run masked arguments. No child-specific label check |
+| `context` | Full `ContextDelta`. The existing `source` and `child` fields here mean left and right |
+| `changed_context` | Tuple of changed fact names with file paths grouped as `files` |
+| `unknown_context` | Tuple of one-sided fact names when both runs recorded context, with the same grouping |
+| `output` | Mapping from `stdout` and `stderr` to `StreamDelta` |
+
+`to_dict(*, include_command=False)` returns the [two-run JSON view](cli.md#two-specific-runs).
+Use this method for a summary. The Python objects themselves can hold file names,
+context values and command tokens.
 
 ### `ocura_oss.ChildComparison`
 
@@ -1571,6 +1729,10 @@ ChildComparison(
     child_run: RunSummary | None,
     run_parameters: ParameterDelta | None,
     missing_evidence: bool,
+    command: CommandDelta | None = None,
+    context: ContextDelta | None = None,
+    observed: ObservedDelta | None = None,
+    output: Mapping[str, StreamDelta] | None = None,
 )
 ```
 
@@ -1588,10 +1750,14 @@ Comparison of one child pathway with its source run.
 | `child_run` | `RunSummary` or None | Newest child run record summary, or `None` when evidence is missing |
 | `run_parameters` | `ParameterDelta` or None | Source-run-to-child-run parameter delta when child evidence exists |
 | `missing_evidence` | boolean | Whether the child has no run record |
+| `command` | `CommandDelta` or None | Command differences when child evidence exists |
+| `context` | `ContextDelta` or None | Launch context differences when child evidence exists |
+| `observed` | `ObservedDelta` or None | Observed value differences when either run had a mapping |
+| `output` | mapping or None | `stdout` and `stderr` as `StreamDelta` objects, or `None` without a child run |
 
 #### Methods
 
-`to_dict() -> dict` returns a nested JSON-compatible representation.
+`to_dict(*, include_command=False) -> dict` returns a nested JSON-compatible representation.
 
 ### `ocura_oss.ComparisonResult`
 
@@ -1619,7 +1785,7 @@ Comparison state and every child associated with one source branch point.
 
 #### Methods
 
-`to_dict() -> dict` returns a nested JSON-compatible representation with enum values converted to strings.
+`to_dict(*, include_command=False) -> dict` returns a nested JSON-compatible representation with enum values converted to strings.
 
 ### `ocura_oss.StateVerification`
 
@@ -1819,7 +1985,7 @@ The destination is retained when it was created before the failure.
 ocura_oss.__version__: str
 ```
 
-Installed package version. This release reports `"0.9.0"`.
+Installed package version. This release reports `"0.10.0"`.
 
 ## Typing
 

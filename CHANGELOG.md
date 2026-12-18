@@ -2,6 +2,75 @@
 
 This file records user-visible changes to Ocura OSS.
 
+## 0.10.0 - 2026-12-18
+
+- Compare any two finished attempts with `compare RUN_A RUN_B`, Python
+  `compare_runs`, or the MCP `compare` tool's `runs` array. The order is explicit.
+  This works on existing runs, including retries. The summary shows label and
+  observation names and leaves their values out.
+- Add `ocura-oss ext NAME`, which runs a command that another installed package
+  registers, and `ext --list`. Such a command can record facts from outside the
+  project with a run, such as its hardware. Experimental.
+- Let an MCP client record runs with `mcp --allow-run COMMAND`, which names the start
+  of a permitted command and adds the tools `run`, `wait`, and `stop`. Without it the
+  server launches nothing, as before.
+  A `stop` takes effect during a `wait`, and runs still going
+  when the client disconnects are stopped. On Windows, `.bat` and `.cmd` files are
+  refused, because Windows can run their arguments as commands.
+- Record a run as `interrupted` when it is stopped while its command is being launched.
+  Before, the attempt was left for `recover`, and on Windows a suspended process could
+  remain.
+- Show run IDs, return codes, source-only labels and verified stdout and stderr
+  changes in branch comparisons. Missing capture gives an unknown change.
+  Bare `compare` and `compare --from` keep their selection rules.
+- Treat a newly mapped key as unknown against an older run that lacks it.
+- In `runs --observed`, distinguish runs with no mapping for a requested key
+  (`unmapped`) from runs with a mapping and a missing value (`unobserved`).
+- Flag filtered keys with different mappings or recorded types on a results
+  page (`mixed_sources` and `mixed_types`). When a value stays the same across
+  a mapping change, `compare` now explains both together in its text output.
+- Keep new ledgers out of ordinary Git adds. `init` and `demo` write a local
+  `.ocura-oss/.gitignore` without changing project files or existing ledgers.
+- Have `compare` report whether the recorded commands differ and how the recorded
+  launch context differs. It lists a changed parameter label whose value is not in the
+  command, such as `batch=4` on a run that used `--batch 8`. Arguments stay out of the
+  output unless `--command` is given, and the MCP `compare` tool takes `command` too.
+  Stored records are unchanged, so this works on runs already recorded.
+- Add `run --minimal` and Python `minimal=True` on the unlabeled default
+  pathway. Keep the outcome, timing, identifiers and token count while masking
+  every token and skipping child output recording and streaming.
+- Request private access when creating state directories, logs and the search
+  index. Existing permissions are preserved. See [platform limits](SECURITY.md#check-access-and-retention).
+- Omit command arguments, labels and observed values from the default Python
+  display of a run. Saved details remain accessible through its fields.
+- Accept options anywhere among a command's other arguments, as in
+  `compare RUN_A --root . RUN_B` or `note ID --root . "text"`.
+- Escape control characters in reasons, labels and notes in terminal reports.
+  JSON, records and command output retain their original content.
+- Add project readings from arguments, flags, TOML, JSON and the environment.
+  Use `run --observe` or Python `observe=True` after reviewing `ocura-oss.toml`.
+  The file is skipped by default. A request needs a nonempty matching section.
+  To detect mapping changes in automation, supply a reviewed `--observe-sha256`
+  digest or `observe_sha256` in Python. The run summary reports counts.
+  Detailed views can return stored values even when log capture is off.
+  Check for sensitive names before reading sources and withhold readings
+  that appear to copy a masked argument. Masking leaves captured output intact.
+- Require a reader that understands observations to recover a mapped attempt.
+  Observations require schema 4. Ordinary runs can still share a schema 3 ledger
+  with 0.8. Version 0.9 ignores observations in completed runs.
+- Observe the values a Python program held: a module variable (`var:`), or what
+  `argparse` returned (`argparse:`). The program reports them as it exits, and only
+  the process that was launched is believed. Its scripts need no changes, and its
+  environment and import path are restored before they start.
+- Find runs by observed value with `runs --observed`, the MCP `runs` tool, and
+  `Store.list_runs(observed=...)`: a range (`lr=1e-5..3e-4`), a share (`lr=3e-4~5%`),
+  or values (`batch=32,64`). A float matches to six significant digits, so a `float32`
+  still matches the value it was given. The index keeps each run's observed values, and
+  its layout changes, so it is rebuilt once and 0.9 scans instead of using it.
+- Add `CommandDelta`, `ContextDelta`, `ObservedDelta`, `Observed`, and `ObservedFilter`,
+  and `observed` on `RunRecord` and `Attempt`.
+- Remove the `examples/0.7` branch and the link to it.
+
 ## 0.9.0 - 2026-11-22
 
 This release changes the stored record format so that later releases can add to it

@@ -1,0 +1,33 @@
+{
+  "schema_version": 4,
+  "kind": "attempt",
+  "payload": {
+    "id": "run-7b4135b87b8743ae8ea504a50cae863b",
+    "pathway_id": "pathway-e1a69943528d4d489d012c5620459eb0",
+    "branch_point_id": "branch-point-2c0ddfae0cc54037b924050846d8a0eb",
+    "started_at": "2026-12-12T19:53:39.462524+00:00",
+    "declared_parameters": {
+      "batch": "2"
+    },
+    "command": [
+      "python3",
+      "train.py",
+      "--batch",
+      "2"
+    ],
+    "masked_arguments": [],
+    "output_capture": "full",
+    "streams": {
+      "stdout": {
+        "log": ".ocura-oss/logs/run-7b4135b87b8743ae8ea504a50cae863b.stdout.log"
+      },
+      "stderr": {
+        "log": ".ocura-oss/logs/run-7b4135b87b8743ae8ea504a50cae863b.stderr.log"
+      }
+    }
+  },
+  "checksum": {
+    "algorithm": "sha256",
+    "value": "558922f8c7b390d369046105c2090765464e0076b96dca811956901f333ac4bd"
+  }
+}

@@ -10,16 +10,17 @@ import errno
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from ocura_oss import (
     __version__,
     api,
     branching,
     demo,
+    extensions,
     logstorage,
     mcp,
     model,
@@ -50,9 +51,49 @@ class _ArgumentParser(argparse.ArgumentParser):
         print(f"{self.prog}: error: {message}", file=sys.stderr)
         raise _ParserError(message)
 
+    def parse_known_args(self, args: Any = None, namespace: Any = None) -> Any:
+        if args is not None and self._subparsers is None:  # One command's own arguments.
+            args = self._options_first(list(args))
+        return super().parse_known_args(args, namespace)
+
+    def _options_first(self, tokens: list[str]) -> list[str]:
+        """Move options ahead of the other arguments, so they can be given in any order.
+
+        argparse fills every positional from the first one it meets, so in
+        ``compare A --root . B`` it has no place left for B.
+        """
+        end = tokens.index("--") if "--" in tokens else len(tokens)
+        known = {name: item.nargs != 0 for item in self._actions for name in item.option_strings}
+        options: list[str] = []
+        others: list[str] = []
+        rest = iter(tokens[:end])
+        for token in rest:
+            name, equals, _ = token.partition("=")
+            matches = [name] if name in known else []
+            if not matches and name.startswith("--"):  # argparse accepts a unique prefix.
+                matches = [option for option in known if option.startswith(name)]
+            if not matches:
+                others.append(token)  # Such as a note that starts with a dash.
+                continue
+            options.append(token)
+            if not equals and known[matches[0]]:
+                value = next(rest, None)
+                if value is None:
+                    return tokens  # argparse reports the missing value.
+                options.append(value)
+        return options + others + tokens[end:]
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
+    command_tail: list[str] = []
+    ext = next((place for place, token in enumerate(raw) if token != "--json-errors"), 0)
+    if raw[ext : ext + 1] == ["ext"]:
+        # What follows the command's name is its own, including --help and --.
+        rest = enumerate(raw[ext + 1 :], ext + 2)
+        named = (place for place, token in rest if not token.startswith("-"))
+        end = next(named, len(raw))
+        raw, command_tail = raw[:end], raw[end:]
     separator = raw.index("--") if "--" in raw else len(raw)
     options = raw[:separator]
     json_errors = "--json-errors" in options
@@ -60,7 +101,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     # after the subcommand without letting a subparser default overwrite it.
     raw = [token for token in options if token != "--json-errors"] + raw[separator:]
     parser = _build_parser(json_errors=json_errors)
-    command_tail: list[str] = []
     is_run = bool(raw and raw[0] == "run")
     try:
         if is_run:
@@ -79,6 +119,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return EXIT_INVALID
             command_tail = raw[separator + 1 :]
             args = parser.parse_args(head)
+            if args.observe and "--observe" not in head:
+                parser.error("spell --observe in full to read project mappings")
         else:
             args = parser.parse_args(raw)
     except _ParserError as exc:
@@ -108,7 +150,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except demo.DemoError as exc:
         error = StoreError(f"demo step '{exc.step}' failed: {exc.message}", execution="unknown")
         retained = True
-    print(f"error: {error}", file=sys.stderr)
+    print(f"error: {_one_line(str(error))}", file=sys.stderr)
     if retained:
         print("the demo directory was retained", file=sys.stderr)
     if json_errors:
@@ -161,8 +203,9 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Runs COMMAND directly with shell=False, the project root as working"
-            " directory, and captured stdout/stderr logs. Everything after -- is"
-            " the command; put run's own options before it.\n"
+            " directory. Ordinary runs save arguments and stdout/stderr. Use --minimal"
+            " for a result without command text or output. Project mappings are off"
+            " unless you specify --observe. Put run's options before --.\n"
             "Example: ocura-oss run --pathway ID --param batch=2 -- python script.py --batch 2\n"
             "To create and run a variation in one step, use --from BRANCH_POINT_ID"
             " --reason TEXT instead of --pathway. --param then sets the new"
@@ -170,16 +213,17 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
             "Parameters are recorded labels; pass actual inputs to COMMAND. A run"
             " also records its pathway's parameters, so a run on a branch does"
             " not repeat them.\n"
-            "While the command runs, its output streams to your terminal and is"
-            " recorded under .ocura-oss/logs/. If you press Ctrl+C, or this"
+            "By default, output streams to the terminal and is saved under"
+            " .ocura-oss/logs/. If you press Ctrl+C, or this"
             " process is asked to stop (SIGTERM, SIGHUP, or Ctrl+Break), the"
             " command is stopped and the partial attempt is still recorded as"
             " interrupted evidence; a second"
             " Ctrl+C exits immediately and leaves the attempt unfinished until"
-            " `ocura-oss recover` closes it. With --json, command output"
-            " stays in the logs and stdout contains one result object.\n"
-            "Use --no-capture when output must not be retained, and --mask-arg"
-            " for a command token that must not be recorded. With --compress,"
+            " `ocura-oss recover` closes it. With --json, stdout contains"
+            " one result object and captured output stays in the logs.\n"
+            "Use --no-capture --quiet to skip logs and terminal streaming."
+            " --mask-arg hides one command token. Its value can still appear in"
+            " labels or output. With --compress,"
             " captured logs of at least 1 MiB are stored as gzip after finalization"
             " when that saves at least 10%; `ocura-oss logs ID` reads either form.\n"
             "With --substitute, write {KEY} in COMMAND to pass a parameter's value"
@@ -236,12 +280,39 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--json",
         action="store_true",
-        help="print one result as JSON; command output is retained in logs without streaming",
+        help="print one JSON result without streaming command output",
+    )
+    run_parser.add_argument(
+        "--minimal",
+        action="store_true",
+        help="mask all command tokens and disable logs and streaming on the default pathway."
+        " Excludes labels, new branches, substitution, mappings and context",
+    )
+    # For `mcp`, which needs the run's ID before the result: one line of JSON at launch.
+    run_parser.add_argument("--announce", action="store_true", help=argparse.SUPPRESS)
+    observation = run_parser.add_mutually_exclusive_group()
+    observation.add_argument(
+        "--observe",
+        action="store_true",
+        help="save values from the matching ocura-oss.toml section, even without logs. "
+        "Run summaries show counts. The show command reveals stored values",
+    )
+    observation.add_argument(
+        "--no-observe",
+        dest="observe",
+        action="store_false",
+        help="skip ocura-oss.toml and its mapped values (default)",
+    )
+    run_parser.set_defaults(observe=False)
+    run_parser.add_argument(
+        "--observe-sha256",
+        metavar="DIGEST",
+        help="with --observe, require the reviewed SHA-256 of the exact ocura-oss.toml bytes",
     )
     run_parser.add_argument(
         "--no-capture",
         action="store_true",
-        help="retain no stdout or stderr; the record states that output was not captured",
+        help="retain no stdout or stderr (--observe still records mapped values)",
     )
     run_parser.add_argument(
         "--compress",
@@ -298,6 +369,14 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     runs_parser.add_argument("--pathway", metavar="ID", help="only runs on this pathway")
     runs_parser.add_argument("--outcome", choices=[item.value for item in model.Outcome])
     runs_parser.add_argument("--tag", metavar="TAG", help="only runs carrying this tag")
+    runs_parser.add_argument(
+        "--observed",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="match a value (KEY=8, KEY=32,64, KEY=1e-5..3e-4, or KEY=3e-4~5%%)."
+        " Repeat for several. Results flag mixed sources or types on this page",
+    )
     runs_parser.add_argument(
         "--after", metavar="ID", help="continue after this branch point: a page's next_after"
     )
@@ -436,15 +515,19 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
 
     compare_parser = subparsers.add_parser(
         "compare",
-        help="compare a source run with its child runs",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        help="compare two finished runs or a source with its branches",
         description=(
-            "Compares a branch point's source run with every child pathway"
-            " created from it. State is ready when every child has terminal"
-            " evidence, partial when at least one child lacks evidence, and"
-            " no_branch when there are no children. Returns exit code 2 if"
-            " required records or logs fail verification."
+            "Give two run IDs to compare those exact attempts in order. With no run IDs,"
+            " compare a source with the newest run on each branch. The branch view reports"
+            " ready, partial or no_branch. Both views verify captured output. Invalid"
+            " records or logs give exit code 2."
         ),
+    )
+    compare_parser.add_argument(
+        "runs",
+        nargs="*",
+        metavar="RUN_ID",
+        help="two different run IDs or unique prefixes from 'ocura-oss runs' (omit with --from)",
     )
     compare_parser.add_argument(
         "--root",
@@ -465,6 +548,9 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     )
     compare_parser.add_argument(
         "--json", action="store_true", help="print machine-readable JSON instead of text"
+    )
+    compare_parser.add_argument(
+        "--command", action="store_true", help="also show the arguments that differ"
     )
 
     verify_parser = subparsers.add_parser(
@@ -676,11 +762,40 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         description=(
             "Speaks the Model Context Protocol on stdin and stdout until stdin closes."
             " An MCP client starts it; it offers runs, show, logs, compare, verify,"
-            " attempts, note, and tag for the ledger under ROOT. It cannot record a run"
-            " or change a run's record: note and tag change only the run's editable note."
+            " attempts, note, and tag for the ledger under ROOT. It cannot change a run's"
+            " record: note and tag change only the run's editable note. It records runs only"
+            " when started with --allow-run."
         ),
     )
     mcp_parser.add_argument("--root", default=None, metavar="PATH", help="project root directory")
+    mcp_parser.add_argument(
+        "--allow-run",
+        action="append",
+        default=[],
+        metavar="COMMAND",
+        help="also offer run, wait, and stop, for commands that start with these words,"
+        " such as 'python train.py'. They run with your permissions; may be repeated",
+    )
+
+    ext_parser = subparsers.add_parser(
+        "ext",
+        help="run a command that another installed package adds (experimental)",
+        usage="%(prog)s --list [--json]\n       %(prog)s [--debug] NAME [ARGUMENT ...]",
+        description=(
+            "Runs a command that an installed Python package registers for ocura-oss. It is"
+            " that package's code and runs with your permissions, so review a package before"
+            " you install it. Listing reads package metadata only. Arguments after NAME go to"
+            " the command."
+        ),
+    )
+    ext_parser.add_argument("name", nargs="?", metavar="NAME", help=argparse.SUPPRESS)
+    ext_parser.add_argument("--list", action="store_true", help="list the installed commands")
+    ext_parser.add_argument("--json", action="store_true", help="print the list as JSON")
+    ext_parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="print the traceback of a command that fails; it can contain private values",
+    )
 
     for read_parser in (
         mcp_parser,
@@ -747,9 +862,12 @@ def _dispatch(args: argparse.Namespace, command_tail: list[str]) -> int:
         return _demo(args)
     if name == "settings":
         return _settings(args)
+    if name == "ext":
+        return _ext(args, command_tail)
     if name == "mcp":
         root = store.resolve_root(args.root)  # Fixed now, whatever the client does later.
-        return mcp.Server(main, root, archive=args.archive).serve()
+        allowed = [mcp.words(text) for text in args.allow_run]
+        return mcp.Server(main, root, archive=args.archive, allowed=allowed).serve()
     raise StoreError(f"unknown command: {name}", code="invalid_input")
 
 
@@ -847,6 +965,24 @@ def _settings(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _ext(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
+    if args.list == (args.name is not None):
+        raise StoreError("give a command's name, or --list", code="invalid_input")
+    if args.name is not None:
+        return extensions.run(args.name, command_tail, debug=args.debug)
+    commands = extensions.installed()
+    if args.json:
+        rows = [{"name": name, "providers": found} for name, found in commands.items()]
+        _emit_json({"commands": rows})
+        return 0
+    for name, found in commands.items():
+        conflict = "  (conflict: uninstall all but one)" if len(found) > 1 else ""
+        print(_one_line(f"{name}  {', '.join(found)}{conflict}"))
+    if not commands:
+        print("no installed package adds a command")
+    return 0
+
+
 def _emit_json(payload: dict) -> None:
     if _NOTICES and "error" not in payload:
         payload = {**payload, "notices": list(_NOTICES)}
@@ -898,6 +1034,8 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
         if args.command:
             raise model.ValidationError("unexpected tokens before --; put the command after --")
         state = _open_store(args.root)
+        if args.minimal and (args.param or args.reason is not None or args.source_branch_point):
+            raise model.ValidationError("--minimal excludes labels, new branches and reasons")
         declared = _collect_parameters(args.param)
         source_id = None
         if args.source_branch_point is not None:
@@ -918,7 +1056,12 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
     except (StoreError, ModelError, OSError) as exc:
         raise with_execution(exc, "not_started", {})  # noqa: B904 - it sets the cause
     mirror = not (args.quiet or args.json)
-    if not args.json:
+
+    def announce(attempt: model.Attempt) -> None:
+        with contextlib.suppress(OSError):  # The run goes on without its reader.
+            print(json.dumps(mcp.identify(attempt)), flush=True)
+
+    if not args.json and not args.minimal:
         print(f"recording under {state.state_dir}")
     with supervise.stop_requests_interrupt():
         execution = api.run(
@@ -930,6 +1073,9 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
             parameters=declared,
             mirror=mirror,
             capture=not args.no_capture,
+            observe=args.observe,
+            observe_sha256=args.observe_sha256,
+            minimal=args.minimal,
             # None leaves the choice to the project's `compress` setting.
             compress=(args.compress_min_bytes is not None or None)
             if args.compress is None
@@ -941,6 +1087,7 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
             substitute=args.substitute,
             context=args.context,
             context_files=args.context_file,
+            _started=announce if args.announce else None,
         )
     record = execution.record
     files, lookup_warnings = _log_files(state, record)
@@ -961,6 +1108,8 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
             "stderr_log": record.stderr_log,
             "log_files": files,
         }
+        if record.observed is not None:
+            payload["observation_counts"] = _observation_counts(record)
         if storage_warnings:
             payload["storage_warnings"] = list(storage_warnings)
         _emit_json(payload)
@@ -983,6 +1132,12 @@ def _log_files(
         return {}, (f"log file lookup failed: {exc}",)
 
 
+def _observation_counts(record: model.RunRecord) -> dict[str, int]:
+    observations = record.observed or {}
+    saved = sum(item.value is not None for item in observations.values())
+    return {"recorded": saved, "unavailable": len(observations) - saved}
+
+
 def _print_run(execution: runner.RunExecution, files: dict[str, str]) -> None:
     record = execution.record
     print(f"run: {record.id}")
@@ -990,6 +1145,10 @@ def _print_run(execution: runner.RunExecution, files: dict[str, str]) -> None:
     print(f"pathway: {record.pathway_id}")
     print(f"outcome: {record.outcome.value}")
     print(f"duration: {record.duration_seconds:.6f}s")
+    if record.observed is not None:
+        counts = _observation_counts(record)
+        print(f"mapped values: {counts['recorded']} recorded, {counts['unavailable']} unavailable")
+        print(f"inspect values locally: ocura-oss show {record.id}")
     if record.output_capture is model.OutputCapture.FULL:
         print(f"stdout log: {files.get('stdout', 'unavailable')}")
         print(f"stderr log: {files.get('stderr', 'unavailable')}")
@@ -1000,7 +1159,10 @@ def _print_run(execution: runner.RunExecution, files: dict[str, str]) -> None:
         print(f"return code: {record.return_code}")
     if record.launch_error_category is not None:
         if record.launch_error_category == "interrupted":
-            print("interrupted: partial output retained in the logs above")
+            if record.output_capture is model.OutputCapture.FULL:
+                print("interrupted: partial output retained in the logs above")
+            else:
+                print("interrupted: no output captured")
         else:
             print(f"launch error: {record.launch_error_category}")
 
@@ -1023,6 +1185,11 @@ def _pathway_summaries(state: store.Store) -> list[model.PathwaySummary]:
     return summaries
 
 
+def _one_line(text: str) -> str:
+    """Keep control characters in metadata out of terminal reports."""
+    return text if text.isprintable() else json.dumps(text)
+
+
 def _pathways(args: argparse.Namespace) -> int:
     state = _open_store(args.root, archive=args.archive)
     summaries = _pathway_summaries(state)
@@ -1040,8 +1207,8 @@ def _pathways(args: argparse.Namespace) -> int:
         print(f"  parent: {parent}")
         print(f"  source: {source}")
         print(f"  created: {item.created_at}")
-        print(f"  reason: {item.reason}")
-        print(f"  parameters: {parameter_text or '(none)'}")
+        print(f"  reason: {_one_line(item.reason)}")
+        print(f"  parameters: {_one_line(parameter_text) or '(none)'}")
         print(f"  terminal evidence: {evidence}")
     return EXIT_OK
 
@@ -1080,6 +1247,7 @@ def _runs(args: argparse.Namespace) -> int:
         after=None if args.after is None else state.resolve_id(args.after, "branch_point"),
         limit=None if args.all else args.limit,
         tag=args.tag,
+        observed=args.observed,
     )
     if args.json:
         _emit_json(page.to_dict())
@@ -1097,6 +1265,13 @@ def _runs(args: argparse.Namespace) -> int:
             print(f"unfinished attempts: {page.unfinished_attempts} (may finish behind this page)")
         if page.newer_runs:
             print(f"runs not listed: {page.newer_runs} (need a newer ocura-oss; see `verify`)")
+        if page.unobserved:
+            print(f"runs not observed: {page.unobserved} (a filtered value was not observed)")
+        if page.unmapped:
+            print(f"runs missing a mapping: {page.unmapped} (a filter key was not mapped)")
+        for kind, names in (("sources", page.mixed_sources), ("recorded types", page.mixed_types)):
+            if names:
+                print(f"different {kind} on this page: " + _one_line(", ".join(names)))
         print("verification: records checked; logs not checked")
     return EXIT_OK
 
@@ -1117,13 +1292,14 @@ def _show(args: argparse.Namespace) -> int:
     print(f"run: {record.id}")
     print(f"result: {_run_phrase(model.run_summary_from_run(record))}")
     print(f"pathway: {pathway.id}")
-    print(f"reason: {pathway.reason}")
+    print(f"reason: {_one_line(pathway.reason)}")
     print(f"source branch point: {pathway.source_branch_point_id or '-'}")
     branch_point = inspected.branch_point
     print(f"branch point: {'- (unfinished)' if branch_point is None else branch_point.id}")
     for child in inspected.children:
-        print(f"child pathway: {child.id}  reason: {child.reason}")
+        print(f"child pathway: {child.id}  reason: {_one_line(child.reason)}")
     print(f"parameters: {json.dumps(dict(record.declared_parameters), ensure_ascii=True)}")
+    _print_observed(record)
     for stream in ("stdout", "stderr"):
         if record.output_capture is model.OutputCapture.FULL:
             print(f"{stream}: {files.get(stream, 'unavailable')}")
@@ -1138,12 +1314,18 @@ def _show(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _print_observed(record: model.RunRecord) -> None:
+    for key, item in sorted((record.observed or {}).items()):
+        value = f"not observed: {item.reason}" if item.value is None else f"{item.value!a}"
+        print(f"observed: {key} {_one_line(value)} ({_one_line(item.source)})")
+
+
 def _print_note(note: model.Note | None) -> None:
     """Print a run's note and tags, which can be edited and are not verified evidence."""
     if note is None:
         return
     if note.text:
-        print(f"note: {note.text}")
+        print(f"note: {_one_line(note.text)}")
     if note.tags:
         print(f"tags: {', '.join(note.tags)}")
     print(f"note updated: {note.updated_at}")
@@ -1204,25 +1386,112 @@ def _branch(args: argparse.Namespace) -> int:
 
 
 def _compare(args: argparse.Namespace) -> int:
+    if args.runs and (len(args.runs) != 2 or args.source is not None):
+        raise StoreError(
+            "give two run IDs for 'compare RUN_A RUN_B', or use 'compare --from BRANCH_POINT_ID'",
+            code="invalid_input",
+        )
     state = _open_store(args.root, archive=args.archive)
+    if args.runs:
+        left, right = (state.resolve_id(value, "run") for value in args.runs)
+        pair = branching.compare_runs(state, left, right)
+        if args.json:
+            _emit_json(pair.to_dict(include_command=args.command))
+        else:
+            _print_pair(pair, include_command=args.command)
+        return EXIT_OK
     source = None if args.source is None else state.resolve_id(args.source, "branch_point")
     result = branching.compare(state, source)
     if args.json:
-        _emit_json(result.to_dict())
+        _emit_json(result.to_dict(include_command=args.command))
         return EXIT_OK
     print(f"comparison: {result.state.value}")
     print(f"source branch point: {result.source_branch_point_id}")
     print(f"source pathway: {result.source_pathway_id}")
-    print(f"source run: {_run_phrase(result.source_run)}")
+    print(f"source run: {_comparison_run(result.source_run)}")
+    if not result.children:
+        print("No branches from this run. Use 'ocura-oss runs' to find two run IDs,")
+        print("then 'ocura-oss compare RUN_A RUN_B' to compare those attempts.")
     for child in result.children:
         print(f"child pathway: {child.pathway_id}")
-        print(f"  reason: {child.reason}")
-        print(f"  parameters: {child.parameters.phrase()}")
-        print(f"  source run: {_run_phrase(child.source_run)}")
-        print(f"  child run: {_run_phrase(child.child_run)}")
+        print(f"  reason: {_one_line(child.reason)}")
+        print(f"  parameters: {_one_line(child.parameters.phrase())}")
+        print(f"  child run: {_comparison_run(child.child_run)}")
         if child.run_parameters is not None:
-            print(f"  run parameters: {child.run_parameters.phrase()}")
+            print(f"  run parameters: {_one_line(child.run_parameters.phrase())}")
+        if child.command is not None:
+            print(f"  command: {child.command.phrase(include_command=args.command)}")
+            for key, value in sorted(child.command.absent_parameters.items()):
+                print(f"  not in the command: {key}={_one_line(value)}")
+        if child.observed is not None:
+            print(f"  observed: {_one_line(child.observed.phrase())}")
+            for key, sides in sorted(child.observed.contradicted.items()):
+                label, value = sides["label"], sides["observed"]
+                print(f"  label differs: {key}={_one_line(label)}, observed {value!a}")
+        if child.context is not None:
+            print(f"  context: {_one_line(child.context.phrase())}")
+        if child.output is not None:
+            _print_output(child.output)
     return EXIT_OK
+
+
+def _comparison_run(run: model.RunSummary | None) -> str:
+    if run is None:
+        return "missing evidence"
+    code = f"  exit {run.return_code}" if run.return_code is not None else ""
+    return f"{_run_phrase(run)}{code}  {run.id}"
+
+
+def _print_output(output: Mapping[str, model.StreamDelta]) -> None:
+    for name, delta in output.items():
+        print(f"  {name}: {delta.phrase()}")
+
+
+def _print_pair(pair: model.RunComparison, *, include_command: bool) -> None:
+    def keys(groups: Mapping[str, tuple[str, ...]]) -> str:
+        same = set(groups.get("remapped", ())).intersection(groups["unchanged"])
+        parts = []
+        for group, names in groups.items():
+            if same and group in ("unchanged", "remapped"):
+                names = tuple(name for name in names if name not in same)
+            if names:
+                parts.append(f"{group.replace('_', ' ')} {', '.join(names)}")
+            if same and group == "remapped":
+                parts.append(f"{', '.join(sorted(same))} (same value, different source)")
+        return _one_line("; ".join(parts)) or "(none)"
+
+    relation = {
+        "same_pathway": "same pathway",
+        "right_from_left": "right is on a branch from left",
+        "left_from_right": "left is on a branch from right",
+        "no_direct_branch": "no direct branch recorded",
+    }
+    print(f"comparison: two runs ({relation[pair.relationship]})")
+    print(f"left run:  {_comparison_run(pair.left)}")
+    print(f"right run: {_comparison_run(pair.right)}")
+    print(f"  labels: {keys(pair.parameters)}")
+    command = (
+        pair.command.phrase(include_command=include_command) if pair.command else "unknown (masked)"
+    )
+    print(f"  command: {command}")
+    if pair.observed is not None:
+        print(f"  observed: {keys(pair.observed)}")
+    context = pair.context
+    if context.source_recorded and context.child_recorded:
+        facts = []
+        if changed := pair.changed_context:
+            facts.append("changed " + ", ".join(changed))
+        if unknown := pair.unknown_context:
+            facts.append("recorded on one side only (" + ", ".join(unknown) + ")")
+        if context.both_dirty:
+            facts.append("both runs had uncommitted changes, which are not compared")
+        detail = "; ".join(facts) or "unchanged"
+    elif context.source_recorded or context.child_recorded:
+        detail = "recorded only on the " + ("left" if context.source_recorded else "right")
+    else:
+        detail = "not recorded"
+    print(f"  context: {detail}")
+    _print_output(pair.output)
 
 
 def _run_phrase(summary: model.RunSummary | None) -> str:

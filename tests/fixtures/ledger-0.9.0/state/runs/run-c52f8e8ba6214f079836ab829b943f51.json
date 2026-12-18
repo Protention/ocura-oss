@@ -1,0 +1,31 @@
+{
+  "schema_version": 4,
+  "kind": "run",
+  "payload": {
+    "id": "run-c52f8e8ba6214f079836ab829b943f51",
+    "pathway_id": "pathway-e1a69943528d4d489d012c5620459eb0",
+    "started_at": "2026-12-12T19:53:39.407581+00:00",
+    "finished_at": "2026-12-12T19:53:39.446589+00:00",
+    "duration_seconds": 0.03505,
+    "outcome": "passed",
+    "return_code": 0,
+    "launch_error_category": null,
+    "declared_parameters": {},
+    "command": [
+      "python3",
+      "-c",
+      "pass",
+      "--token",
+      "<masked>"
+    ],
+    "masked_arguments": [
+      4
+    ],
+    "output_capture": "none",
+    "streams": {}
+  },
+  "checksum": {
+    "algorithm": "sha256",
+    "value": "9886e28fb42d599dbf3821f7d5ef38fe45db82f57e737c49dc6a0ea5ac27f36f"
+  }
+}

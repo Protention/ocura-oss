@@ -1,6 +1,6 @@
 # Log compression
 
-Version 0.9.0.
+Version 0.10.0.
 
 Ocura OSS can store captured stdout and stderr losslessly as gzip. Compression is
 opt-in: logs stay raw unless a run, the project's `compress` setting, or an explicit

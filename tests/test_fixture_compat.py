@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""A ledger in the 0.8.0 layout must stay readable for as long as schema 3 is kept.
+"""Ledgers in the 0.8.0 and 0.9.0 layouts must stay readable while schemas 3 and 4 are kept.
 
 The fixtures under ``tests/fixtures/`` are frozen. Do not regenerate or edit
 them: a change that makes these tests fail is a format break and needs a new
@@ -152,6 +152,64 @@ class FrozenLedgerTests(unittest.TestCase):
         report = ocura_oss.verify(self.root)
         self.assertTrue(report.ok, report.problems)
         self.assertEqual((report.pathways, report.run_records), (3, 6))
+
+
+class SchemaFourLedgerTests(unittest.TestCase):
+    BASELINE = "run-0fd22065f14e4ccc9f7834a01f0beb1e"
+    FAILED = "run-a5b17807d056453196f6156c794d3e7b"
+    COMPRESSED = "run-b97dda1ea3704e1288798224cafe74c5"
+    UNLAUNCHED = "run-e1c1434dba8a4ccc9a08e767520c5d5c"
+    UNCAPTURED = "run-c52f8e8ba6214f079836ab829b943f51"
+    UNFINISHED = "run-7b4135b87b8743ae8ea504a50cae863b"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        shutil.copytree(FIXTURES / "ledger-0.9.0" / "state", self.root / STATE_DIR_NAME)
+        self.store = Store(self.root)
+
+    def test_every_record_and_log_is_read(self):
+        runs = {record.id: record for record in self.store.list_run_records()}
+        self.assertEqual(
+            {run_id: (record.outcome.value, record.return_code) for run_id, record in runs.items()},
+            {
+                self.BASELINE: ("passed", 0),
+                self.FAILED: ("failed", 1),
+                self.COMPRESSED: ("passed", 0),
+                self.UNLAUNCHED: ("launch_failed", None),
+                self.UNCAPTURED: ("passed", 0),
+            },
+        )
+        read = self.store.read_verified_log
+        self.assertEqual(read(self.BASELINE), b"loss=2.00\n")
+        self.assertEqual(read(self.FAILED, stream="stderr"), b"out of memory\n")
+        self.assertEqual(read(self.COMPRESSED), b"loss=0.50\n" + b"step ok\n" * 200)
+        self.assertEqual(runs[self.UNCAPTURED].command[4], model.MASKED_ARGUMENT)
+        self.assertIsNone(runs[self.UNCAPTURED].stdout_log)
+        self.assertEqual(runs[self.BASELINE].context.files["requirements.lock"].bytes, 13)
+
+        seen = self.store.inspect_run(self.BASELINE)
+        self.assertEqual((seen.note.text, seen.note.tags), ("reference run", ("baseline",)))
+        (child,) = seen.children
+        self.assertEqual(child.reason, "try larger batches")
+        self.assertEqual(runs[self.COMPRESSED].pathway_id, child.id)
+
+    def test_an_unfinished_attempt_is_recovered_and_the_ledger_takes_new_work(self):
+        before = _contents(self.root / STATE_DIR_NAME)
+        (recovered,) = ocura_oss.recover(self.root)
+        self.assertEqual(recovered.run_id, self.UNFINISHED)
+        record = self.store.load_run(self.UNFINISHED)
+        self.assertIs(record.outcome, model.Outcome.ABANDONED)
+        self.assertEqual(record.declared_parameters, {"batch": "2"})
+        self.assertEqual(self.store.read_verified_log(record.id), b"loss=1.00\n")
+        ocura_oss.run(["ocura-fixture-no-such-executable"], root=self.root)
+
+        report = ocura_oss.verify(self.root)
+        self.assertEqual((report.problems, report.run_records, report.logs_checked), ((), 7, 12))
+        after = _contents(self.root / STATE_DIR_NAME)
+        changed = {path.as_posix() for path, data in before.items() if after.get(path) != data}
+        self.assertEqual(changed, {f"attempts/{self.UNFINISHED}.json"})
 
 
 class SchemaTwoLedgerTests(unittest.TestCase):

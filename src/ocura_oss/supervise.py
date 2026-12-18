@@ -50,6 +50,32 @@ def stop_requests_interrupt() -> Iterator[None]:
             signal.signal(number, previous)
 
 
+@contextlib.contextmanager
+def stops_held() -> Iterator[Callable[[], bool]]:
+    """Hold stop requests back until the yielded function is called, which says if one came.
+
+    One that interrupted a launch would leave a command that nothing had hold of.
+    """
+    came: list[int] = []
+    held: list[int] = []
+
+    def release() -> bool:
+        for number in held:
+            signal.signal(number, signal.default_int_handler)
+        return bool(came)
+
+    try:
+        if threading.current_thread() is threading.main_thread():
+            for number in (signal.SIGINT, *_STOP_SIGNALS):
+                if signal.getsignal(number) is signal.default_int_handler:
+                    with contextlib.suppress(ValueError):  # In a subinterpreter.
+                        signal.signal(number, lambda number, _frame: came.append(number))
+                        held.append(number)
+        yield release
+    finally:
+        release()
+
+
 if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes

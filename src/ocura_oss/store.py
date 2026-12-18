@@ -14,7 +14,7 @@ import os
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Literal, TypeVar
 
@@ -132,7 +132,7 @@ class ListedRun:
 
     branch_point_id: str
     run: model.RunSummary
-    tags: tuple[str, ...] = ()
+    tags: tuple[str, ...] = field(default=(), repr=False)
 
     def to_dict(self) -> dict:
         listed = {**self.run.to_dict(), "branch_point_id": self.branch_point_id}
@@ -146,22 +146,37 @@ class RunPage:
     ``unfinished_attempts`` counts runs not finished when the page was read.
     They can finish behind its cursor, so a walk is complete only if every page
     reported none. ``newer_runs`` counts runs left out of the page because they
-    need a newer version of the package to read.
+    need a newer version of the package to read. Of runs which no known value
+    ruled out, ``unmapped`` counts those lacking a requested mapping, and
+    ``unobserved`` those with all mappings but at least one value missing.
+    These two counts cover the full query. ``mixed_sources`` and ``mixed_types``
+    name filtered keys whose mapping or recorded type varies on this page.
     """
 
     runs: tuple[ListedRun, ...]
     next_after: str | None
     unfinished_attempts: int
     newer_runs: int = 0
+    unobserved: int = 0
+    unmapped: int = 0
+    mixed_sources: tuple[str, ...] = ()
+    mixed_types: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
-        return {
+        page: dict[str, object] = {
             "runs": [item.to_dict() for item in self.runs],
             "next_after": self.next_after,
             "unfinished_attempts": self.unfinished_attempts,
             "newer_runs": self.newer_runs,
+            "unobserved": self.unobserved,
+            "unmapped": self.unmapped,
             "verification": {"scope": "records", "logs_checked": 0},
         }
+        if self.mixed_sources:
+            page["mixed_sources"] = list(self.mixed_sources)
+        if self.mixed_types:
+            page["mixed_types"] = list(self.mixed_types)
+        return page
 
 
 @dataclass(frozen=True)
@@ -197,6 +212,35 @@ def resolve_root(root: os.PathLike[str] | str | None = None) -> Path:
     """Resolve the project root without changing the process working directory."""
     base = Path(root).expanduser() if root else Path.cwd()
     return base.resolve()
+
+
+class _StaleIndex(Exception):
+    """The index chose a run whose record says otherwise."""
+
+
+def _observed_filter(item: str | model.ObservedFilter) -> model.ObservedFilter:
+    if isinstance(item, model.ObservedFilter):
+        return item
+    if not isinstance(item, str):
+        raise StoreError(
+            "an observed filter must be text or an ObservedFilter", code="invalid_input"
+        )
+    try:
+        return model.ObservedFilter.parse(item)
+    except model.ValidationError as exc:
+        raise StoreError(str(exc), code="invalid_input") from exc
+
+
+def _observed(record: model.RunRecord) -> dict[str, str | None]:
+    return {key: item.value for key, item in (record.observed or {}).items()}
+
+
+def _passes(item: model.ObservedFilter, values: dict[str, str | None]) -> bool | None:
+    """Whether *values* pass, or None when the filtered value was not observed."""
+    if item.key not in values:
+        return False
+    value = values[item.key]
+    return None if value is None else item.matches(value)
 
 
 class Store:
@@ -547,7 +591,7 @@ class Store:
         reader that finds the record unlocked knows its recorder is gone.
         """
         self._require_writable()
-        self.attempts_dir.mkdir(parents=True, exist_ok=True)
+        self.attempts_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with locking.hold(self._attempt_lock(attempt.id)):
             self._write_record(
                 self._attempt_path(attempt.id), "attempt", model.attempt_to_payload(attempt)
@@ -660,7 +704,7 @@ class Store:
             path = self._evidence_path(attempt.id, relative)
             try:
                 # A recorder stopped before opening a log captured nothing.
-                open(path, "ab").close()
+                open(path, "ab", opener=logstorage.private_opener).close()
                 measured.append(size_and_sha256(path))
             except OSError as exc:
                 raise StoreError(f"attempt {attempt.id} log is unreadable: {relative}") from exc
@@ -685,6 +729,7 @@ class Store:
             output_capture=attempt.output_capture,
             masked_arguments=attempt.masked_arguments,
             context=attempt.context,
+            observed=attempt.observed,
         )
 
     def list_pathways(self) -> list[model.Pathway]:
@@ -707,6 +752,7 @@ class Store:
         after: str | None = None,
         limit: int | None = 100,
         tag: str | None = None,
+        observed: Iterable[str | model.ObservedFilter] = (),
     ) -> RunPage:
         """Page finalized runs by terminal branch point timestamp and ID.
 
@@ -717,8 +763,27 @@ class Store:
         point. A run unfinished when a page is read
         can finish behind its cursor; that page counts it in
         ``unfinished_attempts``. ``limit=None`` returns every match. *tag* keeps
-        the runs whose note carries that tag.
+        the runs whose note carries that tag, and *observed* those whose observed
+        values pass every filter, such as ``"lr=1e-5..3e-4"``.
         """
+        filters = tuple(map(_observed_filter, observed))
+        page = (pathway_id, outcome, after, limit, tag, filters)
+        try:
+            return self._list_runs(*page, scan=False)
+        except _StaleIndex:
+            return self._list_runs(*page, scan=True)
+
+    def _list_runs(
+        self,
+        pathway_id: str | None,
+        outcome: model.Outcome | None,
+        after: str | None,
+        limit: int | None,
+        tag: str | None,
+        filters: tuple[model.ObservedFilter, ...],
+        *,
+        scan: bool,
+    ) -> RunPage:
         if limit is not None and (
             isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000
         ):
@@ -741,6 +806,11 @@ class Store:
         if tag is not None:
             notes = self._iter_typed(self.notes_dir, "note", model.note_from_payload)
             tagged = frozenset(note.run_id for note in notes if tag in note.tags)
+        unobserved = unmapped = 0
+        if filters:
+            tagged, unobserved, unmapped = self._observed_runs(
+                filters, pathway_id, outcome, tagged, scan
+            )
 
         def wanted(point: model.BranchPoint) -> bool:
             return (
@@ -774,6 +844,10 @@ class Store:
         more = len(selected) > len(shown)
         validated: dict[str, object] = {}
         runs = []
+        keys = {item.key for item in filters}
+        first: dict[str, model.Observed] = {}
+        mixed_sources: set[str] = set()
+        mixed_types: set[str] = set()
         # A branch point that needs a newer version cannot be placed in the order,
         # so the first page counts it.
         newer = 0 if after else unplaced
@@ -784,6 +858,20 @@ class Store:
             except NewerRecord:
                 newer += 1  # verify names each record and what it needs.
                 continue
+            if not scan and {_passes(item, _observed(record)) for item in filters} - {True}:
+                found = self._index()
+                if found is not None:
+                    found.discard()  # It disagrees with the record, so scan instead.
+                raise _StaleIndex
+            # Use only checked matches on this page. The index holds just the values.
+            if keys and record.observed:
+                for key in keys:
+                    reading = record.observed[key]
+                    previous = first.setdefault(key, reading)
+                    if reading.source != previous.source:
+                        mixed_sources.add(key)
+                    if reading.type != previous.type:
+                        mixed_types.add(key)
             note = self._shown_note(record.id)
             summary = model.run_summary_from_run(record)
             runs.append(ListedRun(point.id, summary, () if note is None else note.tags))
@@ -792,7 +880,54 @@ class Store:
             next_after=shown[-1].id if more else None,
             unfinished_attempts=unfinished,
             newer_runs=newer,
+            unobserved=unobserved,
+            unmapped=unmapped,
+            mixed_sources=tuple(sorted(mixed_sources)),
+            mixed_types=tuple(sorted(mixed_types)),
         )
+
+    def _observed_runs(
+        self,
+        filters: tuple[model.ObservedFilter, ...],
+        pathway_id: str | None,
+        outcome: model.Outcome | None,
+        among: frozenset[str] | None,
+        scan: bool,
+    ) -> tuple[frozenset[str], int, int]:
+        """Select matches and distinguish a missing reading from an absent mapping."""
+        rows = None
+        found = None if scan else self._index()
+        if found is not None:
+            with contextlib.suppress(index.Unavailable):
+                rows = [
+                    (run_id, pathway, result, json.loads(values))
+                    for run_id, pathway, result, values in found.runs()
+                ]
+        if rows is None:
+            records = self._iter_typed(self.runs_dir, "run", model.run_from_payload)
+            rows = [
+                (item.id, item.pathway_id, item.outcome.value, _observed(item)) for item in records
+            ]
+        passed: set[str] = set()
+        unobserved = unmapped = 0
+        keys = {item.key for item in filters}
+        for run_id, pathway, result, values in rows:
+            if (
+                pathway_id not in (None, pathway)
+                or (outcome is not None and outcome.value != result)
+                or (among is not None and run_id not in among)
+            ):
+                continue
+            states = {_passes(item, values) for item in filters if item.key in values}
+            if False in states:
+                continue  # A known mismatch rules out the run regardless of missing values.
+            if not keys.issubset(values):
+                unmapped += 1
+            elif None in states:
+                unobserved += 1
+            else:
+                passed.add(run_id)
+        return frozenset(passed), unobserved, unmapped
 
     def inspect_run(self, run_id: str) -> RunInspection:
         """Load one run with its lineage, terminal branch point, and child pathways.
@@ -804,7 +939,7 @@ class Store:
         self.require()
         validated: dict[str, object] = {}
         record = self._load_run(run_id, frozenset(), validated)
-        found = self._terminal_point(run_id)
+        found = next(self._terminal_points(run_id), None)
         branch_point = None
         children: tuple[model.Pathway, ...] = ()
         if found is not None:
@@ -856,7 +991,7 @@ class Store:
         if text is not None and not isinstance(text, str):
             raise StoreError("note text must be a string", code="invalid_input")
         path = self._record_path(self.notes_dir, run_id, "run")
-        self.notes_dir.mkdir(exist_ok=True)
+        self.notes_dir.mkdir(mode=0o700, exist_ok=True)
         # Two changes at once are applied one after the other, so neither is lost.
         with locking.hold(path.with_suffix(".lock")):
             current = self.load_note(run_id)
@@ -877,7 +1012,9 @@ class Store:
         if self.archive or self.setting("index") == "off":
             return None
         return index.Index(
-            self.state_dir / index.FILE_NAME, self.branch_points_dir, self._point_facts
+            self.state_dir / index.FILE_NAME,
+            (self.branch_points_dir, self._point_facts),
+            (self.runs_dir, self._run_facts),
         )
 
     def _point_facts(self, path: Path) -> index.Facts | None:
@@ -886,6 +1023,13 @@ class Store:
         except NewerRecord:
             return None
         return point.created_at, point.pathway_id, point.outcome.value, point.run_id
+
+    def _run_facts(self, path: Path) -> index.Facts | None:
+        try:
+            record = self._load_listed(path, "run", model.run_from_payload)
+        except NewerRecord:
+            return None
+        return record.pathway_id, record.outcome.value, json.dumps(_observed(record))
 
     def _indexed_page(
         self,
@@ -925,24 +1069,29 @@ class Store:
             "branch_point", branch_point_id, model.branch_point_from_payload
         )
 
-    def _terminal_point(self, run_id: str) -> model.BranchPoint | None:
-        """Find the branch point that ends a run, through the index when there is one."""
+    def _terminal_points(self, *run_ids: str) -> Iterator[model.BranchPoint]:
+        """Find the terminal points of specific runs, checking every indexed hit."""
+        wanted = set(run_ids)
         found = self._index()
-        if found is not None:
+        # A first comparison already has two IDs. It can scan once without
+        # building a database. Reuse one when runs or show has prepared it.
+        if found is not None and (len(wanted) == 1 or found.path.is_file()):
             try:
-                name = found.of_run(run_id)
-                if name is None:
-                    return None
-                point = self._indexed_point(name)
-                if point.run_id == run_id:
-                    return point
-                found.discard()
+                names = found.of_runs(run_ids)
+                # A missing point or duplicate may be genuine. Check the files
+                # directly in either case before reporting incomplete evidence.
+                if len(names) == len(wanted):
+                    selected = [self._indexed_point(name) for name in names]
+                    if {point.run_id for point in selected} == wanted:
+                        yield from selected
+                        return
+                    found.discard()
             except (index.Unavailable, NewerRecord):
                 pass
         points = self._iter_typed(
             self.branch_points_dir, "branch_point", model.branch_point_from_payload
         )
-        return next((point for point in points if point.run_id == run_id), None)
+        yield from (point for point in points if point.run_id in wanted)
 
     def list_branch_points(self) -> list[model.BranchPoint]:
         """Return validated branch points in reverse creation order."""
@@ -1065,7 +1214,7 @@ class Store:
                     if change or not self._unlocked_reads:
                         try:
                             lock_dir = self.state_dir / "log-locks"
-                            lock_dir.mkdir(exist_ok=True)
+                            lock_dir.mkdir(mode=0o700, exist_ok=True)
                             if lock_dir.resolve().parent != self.state_dir.resolve():
                                 raise StoreError("log lock directory escapes the state directory")
                             lock = locking.hold(lock_dir / f"{path.name}.lock", wait_limit=None)
@@ -1381,11 +1530,17 @@ class Store:
         try:
             # Creating the directory is the claim: of two racing initializers,
             # exactly one succeeds.
-            self.state_dir.mkdir(parents=True)
+            # Restrict access at creation. Leave existing ledgers and the
+            # project directory's own sharing settings alone.
+            self.state_dir.mkdir(mode=0o700, parents=True)
         except FileExistsError:
             raise StoreError(
                 f"cannot initialize: state directory already exists: {self.state_dir}"
             ) from None
+        # Keep ordinary Git adds from collecting arguments, notes, and logs.
+        # Write inside the new ledger before it holds any project data.
+        with (self.state_dir / ".gitignore").open("xb") as ignore:
+            ignore.write(b"*\n")
         for directory in (
             self.pathways_dir,
             self.runs_dir,
@@ -1393,7 +1548,7 @@ class Store:
             self.attempts_dir,
             self.logs_dir,
         ):
-            directory.mkdir()
+            directory.mkdir(mode=0o700)
         self._save_ledger(ledger)
         self._save_pathway(pathway)
         return ledger, pathway
@@ -1942,7 +2097,7 @@ def _remove_file(path: Path) -> None:
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(
         dir=str(path.parent), prefix=f"{path.name}.", suffix=".tmp"
     )

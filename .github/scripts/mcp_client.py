@@ -46,6 +46,21 @@ async def session(root: str, run_id: str) -> None:
         for name in ("compare", "attempts"):
             text, failed = await call(name)
             assert not failed and isinstance(json.loads(text), dict), (name, text)
+        retry = run([sys.executable, "-c", "print('delta')"], root=root).record
+        text, failed = await call("compare", runs=[run_id, retry.id])
+        pair = json.loads(text)
+        assert not failed and pair["right"]["id"] == retry.id, text
+        assert pair["output"]["stdout"]["changed"] is True and "delta" not in text, text
+        minimal = run([sys.executable, "-c", "print('fixture-mint')"], root=root, minimal=True)
+        key = minimal.record.id
+        text, failed = await call("show", run=key, command=True)
+        assert not failed and json.loads(text)["run"]["command"] == ["<masked>"] * 3, text
+        assert "fixture-mint" not in text, text
+        text, failed = await call("logs", run=key)
+        assert failed and "fixture-mint" not in text, text
+        text, failed = await call("compare", runs=[run_id, key], command=True)
+        assert not failed and "fixture-mint" not in text, text
+        assert json.loads(text)["output"]["stdout"]["changed"] is None, text
         text, failed = await call("tag", run=run_id, tags=["baseline"])
         assert not failed and json.loads(text)["note"]["tags"] == ["baseline"], text
 

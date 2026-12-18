@@ -59,6 +59,24 @@ class InitializationTests(unittest.TestCase):
             self.assertEqual(envelope["checksum"]["algorithm"], "sha256")
             self.assertEqual(envelope["checksum"]["value"], expected)
 
+    def test_only_new_ledgers_get_a_local_git_ignore_rule(self):
+        with temp_root() as root:
+            project = root / ".gitignore"
+            project.write_bytes(b"*.cache\r\n")
+            store = new_store(root)
+            local = store.state_dir / ".gitignore"
+            self.assertEqual(local.read_bytes(), b"*\n")
+            self.assertEqual(project.read_bytes(), b"*.cache\r\n")
+
+            manifest = store.verify_state().manifest
+            local.unlink()  # As on an existing ledger.
+            self.assertEqual(store.verify_state().manifest, manifest)
+            self.assertFalse(local.exists())
+            local.write_bytes(b"logs/\n")
+            with self.assertRaises(StoreError):
+                store.initialize_state(name="again")
+            self.assertEqual(local.read_bytes(), b"logs/\n")
+
     def test_init_refuses_existing_state(self):
         with temp_root() as root:
             store = new_store(root)

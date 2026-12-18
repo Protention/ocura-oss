@@ -1,0 +1,16 @@
+{
+  "schema_version": 4,
+  "kind": "note",
+  "payload": {
+    "run_id": "run-0fd22065f14e4ccc9f7834a01f0beb1e",
+    "updated_at": "2026-12-12T19:53:39.455088+00:00",
+    "text": "reference run",
+    "tags": [
+      "baseline"
+    ]
+  },
+  "checksum": {
+    "algorithm": "sha256",
+    "value": "bf54e32f4c34c915adb3e0ca57f866758a2f0b49dc05669683ba9f4e3c969b2c"
+  }
+}
