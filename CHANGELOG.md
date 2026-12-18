@@ -9,7 +9,8 @@ This file records user-visible changes to Ocura OSS.
   This works on existing runs, including retries. The summary shows label and
   observation names and leaves their values out.
 - Add `ocura-oss ext NAME`, which runs a command that another installed package
-  registers, and `ext --list`. Experimental.
+  registers, and `ext --list`. Such a command can record facts from outside the
+  project with a run, such as its hardware. Experimental.
 - Let an MCP client record runs with `mcp --allow-run COMMAND`, which names the start
   of a permitted command and adds the tools `run`, `wait`, and `stop`. Without it the
   server launches nothing, as before.

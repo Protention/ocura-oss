@@ -1190,6 +1190,51 @@ A command is the package's own code. It runs with your permissions and can read 
 ledger, use the network, or start programs, so review a package before you install it.
 `ocura-oss mcp` does not offer these commands.
 
+### Record facts from outside the project
+
+A command can bring in what Ocura OSS does not read itself, such as the hardware a run
+used, a cluster job ID, or a dataset version. It has three places to put a fact:
+
+| Place | How a command writes it | What it is afterwards |
+| --- | --- | --- |
+| [Observed values](state-and-verification.md#observed-values) | Set an environment variable, map it with `env:NAME` in `ocura-oss.toml`, and call `ocura_oss.run(..., observe=True)` | Part of the run's record. `show` and `compare` display it, `runs --observed` finds it, and the optional index can hold it |
+| Parameter labels | Call `ocura_oss.run(..., parameters={...})` | Part of the run's record, shown by `show` and `compare` |
+| [Notes and tags](#note-and-tag) | Call `Store.annotate()` for a finished run | Editable commentary, which `runs --tag` finds |
+
+This command records a run together with the machine it ran on:
+
+```python
+import os
+import platform
+
+import ocura_oss
+
+
+def on_this_machine(argv: list[str]) -> int:
+    os.environ["HW_CPUS"] = str(os.cpu_count())
+    os.environ["HW_MACHINE"] = platform.machine()
+    result = ocura_oss.run(argv, observe=True, mirror=True)
+    print(result.record.id)
+    return 0 if result.record.outcome.value == "passed" else 1
+```
+
+The project's `ocura-oss.toml` says which of those values to record for which script:
+
+```toml
+["train.py"]
+cpus = "env:HW_CPUS"
+machine = "env:HW_MACHINE"
+```
+
+`ocura-oss ext on-this-machine python train.py` then records both with the run.
+`ocura-oss runs --observed machine=AMD64` lists the runs from such machines, and
+`compare` reports `observed: changed cpus, machine` for two runs from different ones. A
+GPU's name and memory can be recorded the same way, for example from `nvidia-smi`.
+
+Such a value is what the command reported, and the record names its source, such as
+`env:HW_CPUS`. It describes the machine, not what the run used: a job limited to 2 of 8
+processors still records 8.
+
 ## `demo`
 
 Run the complete workflow in a new retained directory.

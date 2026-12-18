@@ -260,6 +260,11 @@ An agent with a shell can use the same commands. An MCP client can start
 [`ocura-oss mcp`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#mcp) to inspect runs, compare two IDs, and edit notes
 or tags. It launches only the commands you name with [`--allow-run`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#let-a-client-record-runs), and none by default.
 
+A package of your own can add a command with [`ocura-oss ext`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#ext)
+(experimental). One use is to [record facts from outside the project](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#record-facts-from-outside-the-project)
+with each run, such as the hardware it ran on, so that `runs --observed` finds runs by
+machine.
+
 ## Documentation
 
 - [Overview](https://github.com/Protention/ocura-oss/blob/main/docs/index.md): installation, concepts, and the complete workflow
