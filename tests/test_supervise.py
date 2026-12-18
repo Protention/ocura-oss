@@ -182,17 +182,12 @@ class RecorderTests(unittest.TestCase):
         self.assertTrue(self.store.verify_state().ok)
 
     def test_interrupts_between_wait_calls_record_the_run_and_stop_descendants(self):
-        for boundary in ("timeout handler", "completed wait"):
+        for boundary in ("between polls", "completed wait"):
             with self.subTest(boundary=boundary), mock.patch.object(supervise, "Tether") as factory:
                 tether = factory.return_value
                 process = tether.launch.return_value
                 process.stdout = process.stderr = None
-                process.wait.side_effect = [
-                    subprocess.TimeoutExpired("command", 0.05)
-                    if boundary == "timeout handler"
-                    else 0,
-                    0,
-                ]
+                process.poll.side_effect = [None, 0] if boundary == "between polls" else [0]
                 injected = False
 
                 def interrupt_at_boundary(frame, event, _argument, boundary=boundary):
@@ -200,8 +195,8 @@ class RecorderTests(unittest.TestCase):
                     waiting = (runner._execute.__code__, runner._wait_for.__code__)
                     if frame.f_code in waiting and event == "line":
                         reached = (
-                            isinstance(sys.exception(), subprocess.TimeoutExpired)
-                            if boundary == "timeout handler"
+                            frame.f_locals.get("code", 0) is None
+                            if boundary == "between polls"
                             else frame.f_locals.get("return_code") is not None
                         )
                         if reached and not injected:
@@ -258,12 +253,15 @@ class RecorderTests(unittest.TestCase):
                 self.timer = threading.Timer(0.0005, _thread.interrupt_main)
                 self.stopped = False
 
-            def wait(self, timeout=None):
+            def poll(self):
                 if self.stopped:
                     return 0
                 if not self.timer.is_alive() and self.timer.ident is None:
                     self.timer.start()
-                raise subprocess.TimeoutExpired("command", timeout)
+                return None
+
+            def wait(self, timeout=None):
+                return 0
 
             def terminate(self):
                 self.stopped = True
@@ -284,7 +282,7 @@ class RecorderTests(unittest.TestCase):
             tether = factory.return_value
             process = tether.launch.return_value
             process.stdout = process.stderr = None
-            process.wait.side_effect = [KeyboardInterrupt, KeyboardInterrupt]
+            process.poll.side_effect = process.wait.side_effect = KeyboardInterrupt
             with self.assertRaises(KeyboardInterrupt):
                 api.run(["simulated-command"], root=self.root)
             process.terminate.assert_called_once_with()
