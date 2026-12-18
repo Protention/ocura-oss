@@ -486,7 +486,10 @@ class ObservedFilter:
         share = decimal.Decimal(self.percent or "1e-6") / (100 if self.percent else 1)
         # Rounding the difference cannot matter at six digits.
         with decimal.localcontext(_WIDE):
-            return abs(number - wanted) <= share * abs(wanted)
+            try:
+                return abs(number - wanted) <= share * abs(wanted)
+            except decimal.Overflow:
+                return number == wanted
 
 
 _WHOLE = re.compile(r"[-+]?[0-9]+")
@@ -494,10 +497,13 @@ _WIDE = decimal.Context(Emax=decimal.MAX_EMAX, Emin=decimal.MIN_EMIN)
 
 
 def _decimal(text: str) -> decimal.Decimal | None:
-    """Return the number *text* writes, or None. 0012 is not a number."""
+    """Return the number *text* writes, or None. 0012 is not a number, nor is 1e(10**20)."""
     if not _NUMBER.fullmatch(text) or _PADDED.match(text):
         return None
-    return decimal.Decimal(text)
+    try:
+        return decimal.Decimal(text)
+    except decimal.InvalidOperation:
+        return None
 
 
 @dataclass(frozen=True)
@@ -1414,14 +1420,8 @@ def _same_value(one: str, other: str) -> bool:
     """Whether two texts are equal or exactly the same number. 00123 is not a number."""
     if one == other:
         return True
-    if any(not _NUMBER.fullmatch(text) or _PADDED.match(text) for text in (one, other)):
-        return False
-    import decimal
-
-    try:
-        return decimal.Decimal(one) == decimal.Decimal(other)
-    except decimal.InvalidOperation:
-        return False
+    number = _decimal(one)
+    return number is not None and number == _decimal(other)
 
 
 @dataclass(frozen=True)

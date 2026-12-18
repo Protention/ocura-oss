@@ -874,6 +874,8 @@ class ComparisonTests(ObserveTestCase):
             ("seed=12345678901234567890123", "12345678901234567890124", False),
             ("fast=true", "True", False),
             ("name=a~b", "a~b", True),
+            ("x=5", "1e99999999999999999999", False),  # too large to be a number
+            ("x=-9e999999999999999999~5%", "9e999999999999999999", False),
         ):
             with self.subTest(text=text, value=value):
                 self.assertEqual(model.ObservedFilter.parse(text).matches(value), expected)
