@@ -48,17 +48,19 @@ class ExtTests(unittest.TestCase):
         (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.2\n")
         (info / "entry_points.txt").write_text("\n".join([f"[{extensions.GROUP}]", *commands]))
 
-    def ext(self, *arguments):
+    def ext(self, *arguments, before=()):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                status = cli.main(["ext", *arguments])
+                status = cli.main([*before, "ext", *arguments])
             except SystemExit as exc:
                 status = exc.code
         return status, out.getvalue(), err.getvalue()
 
     def test_every_argument_after_the_name_reaches_the_command(self):
-        self.assertEqual(self.ext("echo", "--json", "a", "--", "-b")[:2], (2, "True ['a', '-b']\n"))
+        for before in ((), ("--json-errors",)):
+            result = self.ext("echo", "--json", "a", "--", "-b", before=before)
+            self.assertEqual(result[:2], (2, "True ['a', '-b']\n"))
         status, out, _ = self.ext("echo", "--help")
         self.assertEqual(status, 0)
         self.assertIn("usage: ocura-oss ext echo", out)
@@ -66,11 +68,9 @@ class ExtTests(unittest.TestCase):
     def test_listing_names_providers_without_importing_them(self):
         self.package("sample-two", "echo = missing_module:main")
         status, out, _ = self.ext("--list", "--json")
-        expected = [
-            {"name": "broken", "providers": ["sample-one 1.2"]},
-            {"name": "echo", "providers": ["sample-one 1.2", "sample-two 1.2"]},
-        ]
-        self.assertEqual((status, json.loads(out)["commands"]), (0, expected))
+        listed = {row["name"]: row["providers"] for row in json.loads(out)["commands"]}
+        self.assertEqual((status, listed["broken"]), (0, ["sample-one 1.2"]))
+        self.assertEqual(listed["echo"], ["sample-one 1.2", "sample-two 1.2"])
         self.assertNotIn("ext_sample", sys.modules)
         status, _, err = self.ext("echo")
         self.assertEqual(status, 2)

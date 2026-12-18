@@ -25,7 +25,9 @@ def installed() -> dict[str, list[str]]:
     """Return each command's name and the packages that provide it."""
     found: dict[str, list[str]] = {}
     for entry in metadata.entry_points(group=GROUP):
-        provider = f"{entry.dist.name} {entry.dist.version}" if entry.dist else "unknown package"
+        provider = "unknown package"
+        if (package := entry.dist) and package.name:  # A broken installation has no name.
+            provider = f"{package.name} {package.version}"
         found.setdefault(entry.name, []).append(provider)
     return {name: sorted(found[name]) for name in sorted(found)}
 

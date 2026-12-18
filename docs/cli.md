@@ -1183,6 +1183,8 @@ metadata alone. A name that two packages provide runs neither. A command that ra
 exception exits 70 and prints the exception's type; `--debug` before the name prints the
 traceback, which can contain private values. An error from Ocura OSS itself, such as an
 unknown run ID, is reported as usual and exits 2, as does an unknown name.
+`--json-errors` covers those errors; what a command prints and how it reports its own
+failures are up to the command.
 
 A command is the package's own code. It runs with your permissions and can read the
 ledger, use the network, or start programs, so review a package before you install it.

@@ -87,9 +87,11 @@ class _ArgumentParser(argparse.ArgumentParser):
 def main(argv: Sequence[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     command_tail: list[str] = []
-    if raw[:1] == ["ext"]:
+    ext = next((place for place, token in enumerate(raw) if token != "--json-errors"), 0)
+    if raw[ext : ext + 1] == ["ext"]:
         # What follows the command's name is its own, including --help and --.
-        named = (place for place, token in enumerate(raw[1:], 2) if not token.startswith("-"))
+        rest = enumerate(raw[ext + 1 :], ext + 2)
+        named = (place for place, token in rest if not token.startswith("-"))
         end = next(named, len(raw))
         raw, command_tail = raw[:end], raw[end:]
     separator = raw.index("--") if "--" in raw else len(raw)
