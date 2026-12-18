@@ -8,6 +8,24 @@ Ocura OSS is a standalone Python package. Use it from the terminal, Python,
 or a coding agent. It requires Python 3.11 or later and has no runtime
 dependencies, accounts, or servers to set up.
 
+## New in 0.10.0
+
+- **Compare any two runs.** [`compare RUN_A RUN_B`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#two-specific-runs) works
+  on runs already recorded, including retries. It reports the relationship, which
+  labels changed, and whether the command, launch context, and verified output differ.
+- **Observe project values.** After you review an `ocura-oss.toml` mapping,
+  `run --observe` records values the program used, such as a flag, a configuration
+  key, or what `argparse` returned. [`runs --observed`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#runs-and-show) finds
+  runs by them. See [observed values](https://github.com/Protention/ocura-oss/blob/main/docs/state-and-verification.md#observed-values).
+- **Record less.** [`run --minimal`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#run) keeps a run's outcome and timing and
+  leaves out its arguments, labels, and output.
+- **Record from an MCP client.** [`mcp --allow-run COMMAND`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#let-a-client-record-runs)
+  lets an agent client start the commands you name, then wait for or stop them.
+- **Run commands from other packages.** [`ocura-oss ext NAME`](https://github.com/Protention/ocura-oss/blob/main/docs/cli.md#ext) runs a
+  command that another installed package registers. Such a command can record
+  outside facts with a run, such as the machine's hardware. Experimental.
+- **New ledgers stay out of Git.** `init` and `demo` write `.ocura-oss/.gitignore`.
+
 ## Install and try
 
 In a virtual environment, install [Ocura OSS from PyPI](https://pypi.org/project/ocura-oss/)
@@ -198,7 +216,7 @@ command. The [history guide](https://github.com/Protention/ocura-oss/blob/main/e
 JSON report and how to inspect your own ledger. No optional dependencies are needed.
 
 The fuller CI-report, autoregressive, and Dream demonstrations live on the
-semi-permanent [`examples/0.9` branch](https://github.com/Protention/ocura-oss/tree/examples/0.9).
+semi-permanent [`examples/0.10` branch](https://github.com/Protention/ocura-oss/tree/examples/0.10).
 See [use cases](https://github.com/Protention/ocura-oss/blob/main/docs/use-cases.md) for their requirements and checkout instructions.
 
 ## Python and automation
@@ -270,7 +288,7 @@ machine.
 - [Scripts and AI agents](https://github.com/Protention/ocura-oss/blob/main/docs/automation.md): JSON workflows and verified output consumption
 - [State and verification](https://github.com/Protention/ocura-oss/blob/main/docs/state-and-verification.md): records and checks
 - [Log compression](https://github.com/Protention/ocura-oss/blob/main/docs/autocompression.md): opt-in gzip storage, verified reading, fingerprints, and compatibility
-- [Examples](https://github.com/Protention/ocura-oss/blob/main/docs/use-cases.md): the primary walkthrough and demonstrations on `examples/0.9`
+- [Examples](https://github.com/Protention/ocura-oss/blob/main/docs/use-cases.md): the primary walkthrough and demonstrations on `examples/0.10`
 - [Migration tool](https://github.com/Protention/ocura-oss/blob/main/tools/migrations/README.md): optional import of 0.4 ledgers, downloaded separately
 
 The documentation for the published release is at [protention.dev](https://protention.dev/).
