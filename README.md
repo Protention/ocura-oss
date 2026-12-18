@@ -1,22 +1,22 @@
-# Ocura OSS 0.9 example catalog
+# Ocura OSS 0.10 example catalog
 
-This is the example catalog on **`examples/0.9`**, a long-lived branch
-for fuller demonstrations of **Ocura OSS 0.9.0**. It includes the package source
-from the [0.9.0 release](https://github.com/Protention/ocura-oss/releases/tag/v0.9.0).
+This is the example catalog on **`examples/0.10`**, a long-lived branch
+for fuller demonstrations of **Ocura OSS 0.10.0**. It includes the package source
+from the [0.10.0 release](https://github.com/Protention/ocura-oss/releases/tag/v0.10.0).
 [`main`](https://github.com/Protention/ocura-oss/tree/main) retains the primary
 `ocura-oss demo` and history walkthrough; this catalog stays on its own branch.
 Install the matching release from PyPI as shown below.
 
 | Example | What it demonstrates | Additional requirements |
 | --- | --- | --- |
-| [CI report](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/ci_report/README.md) | Retain a failing check, a correction, and a later evidence-based handoff | None beyond Python and Ocura |
-| [Autoregressive training](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/autoregressive/README.md) | Compare a baseline with a longer training run and reconstruct the report | PyTorch or JAX; optional Ray |
-| [Dream replay](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/dream_replay/README.md) | Collect training history, replay fixed allocation policies, and run a selected policy | CPU PyTorch for training |
-| [Dream RSI](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/dream_rsi/README.md) | Explore training with agents, replay policies, and retain redeployment evidence | CPU PyTorch for training; signed-in Codex CLI for live agent calls |
+| [CI report](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/ci_report/README.md) | Retain a failing check, a correction, and a later evidence-based handoff | None beyond Python and Ocura |
+| [Autoregressive training](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md) | Compare a baseline with a longer training run and reconstruct the report | PyTorch or JAX; optional Ray |
+| [Dream replay](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/dream_replay/README.md) | Collect training history, replay fixed allocation policies, and run a selected policy | CPU PyTorch for training |
+| [Dream RSI](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/dream_rsi/README.md) | Explore training with agents, replay policies, and retain redeployment evidence | CPU PyTorch for training; signed-in Codex CLI for live agent calls |
 
 Start with [installation](#install-and-try), then follow one guide. The
-[use-case guide](https://github.com/Protention/ocura-oss/blob/examples/0.9/docs/use-cases.md) compares the workflows and also links the
-[history inspector](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/history/README.md). Examples own their workloads,
+[use-case guide](https://github.com/Protention/ocura-oss/blob/examples/0.10/docs/use-cases.md) compares the workflows and also links the
+[history inspector](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/history/README.md). Examples own their workloads,
 checkpoints, metrics, policies, and agent access; Ocura supplies execution records,
 lineage, and verified logs. Historical research evidence remains historical, and
 this catalog refresh establishes no new training-quality or compute-savings result.
@@ -27,10 +27,10 @@ Use an activated virtual environment. The core package needs Python 3.11 or late
 the pinned Dream training setup uses Python 3.12 and CPU PyTorch.
 
 ```console
-git clone --branch examples/0.9 --single-branch https://github.com/Protention/ocura-oss.git ocura-oss-examples
+git clone --branch examples/0.10 --single-branch https://github.com/Protention/ocura-oss.git ocura-oss-examples
 cd ocura-oss-examples
 git rev-parse HEAD
-python -m pip install ocura-oss==0.9.0
+python -m pip install ocura-oss==0.10.0
 ocura-oss demo --root ./ocura-oss-demo
 ```
 
@@ -41,7 +41,7 @@ only the backend needed by the selected guide. To work on the package itself,
 
 ```console
 python -m pip wheel --no-deps --wheel-dir dist .
-python -m pip install --no-index --no-deps dist/ocura_oss-0.9.0-py3-none-any.whl
+python -m pip install --no-index --no-deps dist/ocura_oss-0.10.0-py3-none-any.whl
 ```
 
 The wheel build may install build-time requirements; the resulting package has
@@ -50,9 +50,9 @@ no runtime dependencies.
 Record the commit printed by `git rev-parse HEAD` with retained results. The branch
 can advance; keep the exact revision when sharing or reproducing a run.
 
-0.9 reads and records into a ledger written by 0.8 and keeps it usable from 0.8
-until you opt in to an upgrade; see
-[ledgers written by 0.8](https://github.com/Protention/ocura-oss/blob/examples/0.9/docs/state-and-verification.md#ledgers-written-by-08).
+0.10 reads and records into ledgers written by 0.8 and 0.9. A ledger from 0.8
+stays usable from 0.8 until you opt in to an upgrade; see
+[ledgers written by 0.8](https://github.com/Protention/ocura-oss/blob/examples/0.10/docs/state-and-verification.md#ledgers-written-by-08).
 It does not read ledgers from 0.7 or earlier; keep the matching older package and
 example checkout when inspecting that work.
 
@@ -67,40 +67,44 @@ python examples/ci_report/workflow.py run --root ./ci-report-run
 python examples/ci_report/workflow.py report --root ./ci-report-run
 ```
 
-Use a new destination. The [guide](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/ci_report/README.md) explains the
+Use a new destination. The [guide](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/ci_report/README.md) explains the
 retained source files, logs, run IDs, and limits of the evidence.
 
 ## Package interfaces
 
 Ocura OSS is a local execution ledger for recording, branching, and comparing
-command runs. It has no runtime dependencies. Version 0.9 writes schema 4 for new
-ledgers, a format later releases can add to without breaking earlier ones, and
-adds an MCP server, run notes and tags, and a `settings` command.
+command runs. It has no runtime dependencies. Version 0.10 adds
+`compare RUN_A RUN_B`, observed values from `ocura-oss.toml`, `run --minimal`,
+commands from other packages through `ext`, and `mcp --allow-run`.
 
-- [Overview](https://github.com/Protention/ocura-oss/blob/examples/0.9/docs/index.md): the complete CLI and Python workflow
-- [Names and compatibility](https://github.com/Protention/ocura-oss/blob/examples/0.9/docs/naming-migration.md): renamed interfaces, IDs and JSON fields
-- [Python API](https://github.com/Protention/ocura-oss/blob/examples/0.9/docs/python-api.md): functions, typed results, and `Store`
-- [CLI reference](https://github.com/Protention/ocura-oss/blob/examples/0.9/docs/cli.md): commands, JSON fields, and error handling
+- [Overview](https://github.com/Protention/ocura-oss/blob/examples/0.10/docs/index.md): the complete CLI and Python workflow
+- [Names and compatibility](https://github.com/Protention/ocura-oss/blob/examples/0.10/docs/naming-migration.md): renamed interfaces, IDs and JSON fields
+- [Python API](https://github.com/Protention/ocura-oss/blob/examples/0.10/docs/python-api.md): functions, typed results, and `Store`
+- [CLI reference](https://github.com/Protention/ocura-oss/blob/examples/0.10/docs/cli.md): commands, JSON fields, and error handling
 - [Published documentation](https://protention.dev/): the released package reference
 
-The [comparison walkthrough](https://github.com/Protention/ocura-oss/blob/examples/0.9/docs/index.md#compare-two-runs) records a `count=1`
-baseline and a `count=2` variation. For those runs, `ocura-oss compare` shows:
+The [demo](https://github.com/Protention/ocura-oss/blob/examples/0.10/docs/index.md#install-and-try)
+records a `batch=1` baseline and a `batch=4` branch. For those runs,
+`ocura-oss compare --root ./ocura-oss-demo` shows:
 
 ```text
 comparison: ready
-source branch point: branch-point-5352cadd53fb419b916e3c22c741a7d8
-source pathway: pathway-6ae2f30d9f4045949c42489948af5a79
-source run: passed 0.110000s
-child pathway: pathway-53ca2781d584487abb72bd320f7ad81b
-  reason: try count 2
-  parameters: added count=2
-  source run: passed 0.110000s
-  child run: passed 0.125000s
-  run parameters: changed count (1 -> 2)
+source branch point: branch-point-e8b9b55b2b504ef2b6667d20b7a50d07
+source pathway: pathway-cbe5b29c4d7243c59c5d967e0c950fd9
+source run: passed 0.094000s  exit 0  run-de945e80d28e484199db76507bc45973
+child pathway: pathway-00918a960ca44ddfb316c6dabffc89f6
+  reason: hypothesis: batch=4 changes the result
+  parameters: added batch=4
+  child run: passed 0.093000s  exit 0  run-81c911827da64e7b82aed3c2c2b7c02f
+  run parameters: changed batch (1 -> 4)
+  command: changed (--command shows how)
+  context: not recorded
+  stdout: changed (22 -> 22 bytes)
+  stderr: unchanged (0 -> 0 bytes)
 ```
 
-The [0.8 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.8) and
-[0.7 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.7)
+The [0.9 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.9) and
+[0.8 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.8)
 remain available with their tested package pins, alongside the
 [0.6.0 example snapshot](https://github.com/Protention/ocura-oss/tree/v0.6.0/examples/autoregressive).
 
@@ -117,6 +121,6 @@ repeat that pilot or establish a new policy benefit. Each application owns its
 checkpoints, source copies, metrics, and replay policy; Ocura supplies execution
 records, lineage, and verified logs.
 
-Ocura OSS 0.9.0 is Apache-2.0 licensed; the Dream examples retain their own
-[MPL-2.0 license](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/dream_replay/LICENSE). See [Contributing](https://github.com/Protention/ocura-oss/blob/examples/0.9/CONTRIBUTING.md)
-and the [security policy](https://github.com/Protention/ocura-oss/blob/examples/0.9/SECURITY.md) for the core package.
+Ocura OSS 0.10.0 is Apache-2.0 licensed; the Dream examples retain their own
+[MPL-2.0 license](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/dream_replay/LICENSE). See [Contributing](https://github.com/Protention/ocura-oss/blob/examples/0.10/CONTRIBUTING.md)
+and the [security policy](https://github.com/Protention/ocura-oss/blob/examples/0.10/SECURITY.md) for the core package.
