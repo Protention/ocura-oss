@@ -1,9 +1,6 @@
 # Scripts and AI agents
 
-Version 0.10.0.dev0.
-
-**Direct comparisons by run ID, minimal recording and project mappings require the checkout build.**
-For the PyPI release, see the [0.9.0 automation guide](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/automation.md).
+Version 0.10.0.
 
 Version 0.8 renamed stored IDs and JSON keys; the [naming guide](naming-migration.md)
 maps the names used before 0.8.

@@ -1,9 +1,6 @@
 # Command-line reference
 
-Version 0.10.0.dev0.
-
-**Comparing two run IDs, minimal recording and project observations require the checkout build.**
-For the PyPI release, see the [0.9.0 command reference](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/cli.md).
+Version 0.10.0.
 
 Version 0.7 adds opt-in compression and the `logs`, `compress`, and
 `decompress` commands. See [log compression](autocompression.md).

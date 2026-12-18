@@ -22,15 +22,12 @@ ocura-oss compare --root ./ocura-oss-demo
 Both runs pass. The comparison keeps the reason for the second run and the
 change in the `batch` label from 1 to 4. You can come back to this directory later.
 
-**Working from this checkout?** Install it with `python -m pip install .` from
-the repository root. Minimal recording, project observations, comparing two
-run IDs, stream changes and the ledger's own Git ignore rule are unreleased. The
-[published 0.9.0 guide](https://github.com/Protention/ocura-oss/blob/v0.9.0/README.md)
-covers the version on PyPI.
+To install a repository checkout instead, run `python -m pip install .` from its
+root.
 
 ## Compare two attempts
 
-Use the checkout build in an **empty scratch directory**. This example writes
+Use an **empty scratch directory**. This example writes
 `settings.json` twice. The first check fails on a trailing comma. The second
 runs the same command against the corrected file. `--context-file` records
 the file's size and SHA-256 so a change is visible without storing the file.
@@ -84,7 +81,7 @@ has a known size of zero.
 
 **Ordinary runs save arguments and output.** Keep secrets out of command lines,
 labels, reasons and notes. If you only need the outcome and timing, try this
-in an initialized scratch project with the checkout build.
+in an initialized scratch project.
 
 ```console
 ocura-oss run --minimal -- python -c "print(42)"
@@ -208,7 +205,7 @@ See [use cases](https://github.com/Protention/ocura-oss/blob/main/docs/use-cases
 
 ### Did the program use the label?
 
-With the checkout installed, run this in a directory where `batch-demo` does
+Run this in a directory where `batch-demo` does
 not exist. Both runs pass and both are labeled `batch=4`. The first omits
 `--batch`, so its Python parser returns the default of 8. The second passes
 the label to the command with `substitute=True`.

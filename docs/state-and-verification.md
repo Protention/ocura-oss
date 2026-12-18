@@ -1,9 +1,6 @@
 # State and verification
 
-Version 0.10.0.dev0.
-
-**Minimal recording, observation mappings and the recovery rules for them require the checkout build.**
-For the PyPI release, see the [0.9.0 state and verification guide](https://github.com/Protention/ocura-oss/blob/v0.9.0/docs/state-and-verification.md).
+Version 0.10.0.
 
 Ocura OSS stores records and command output under `.ocura-oss/` in one project directory. It does not use a service or a global project index.
 
@@ -48,7 +45,7 @@ project's ignore rules and existing ledgers alone. For an older ledger, add
 `.ocura-oss/` to your project's ignore rules. Review anything already tracked by
 Git or included in backups. The ignore file is outside verification and the manifest.
 
-Keep the ledger in a private project directory. On POSIX the checkout build
+Keep the ledger in a private project directory. On POSIX Ocura OSS
 requests `0700` for new state directories and `0600` for new records, logs
 and the optional SQLite index. If an existing index permits group or other
 access, observed-value lookups scan records instead of adding values to that
