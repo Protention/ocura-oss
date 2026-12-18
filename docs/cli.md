@@ -1232,6 +1232,10 @@ Such a value is what the command reported, and the record names its source, such
 `env:HW_CPUS`. It describes the machine, not what the run used: a job limited to 2 of 8
 processors still records 8.
 
+On the `examples/0.10` branch, the [research commands example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/ext_research/README.md) is an
+installable package with a `hardware` command like this one and a `table` command
+that writes recorded runs as Markdown or CSV.
+
 ## `demo`
 
 Run the complete workflow in a new retained directory.
