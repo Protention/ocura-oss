@@ -11,6 +11,12 @@ This file records user-visible changes to Ocura OSS.
 - Let an MCP client record runs with `mcp --allow-run COMMAND`, which names the start
   of a permitted command and adds the tools `run`, `wait`, and `stop`. Without it the
   server launches nothing, as before.
+  A `stop` takes effect during a `wait`, and runs still going
+  when the client disconnects are stopped. On Windows, `.bat` and `.cmd` files are
+  refused, because Windows can run their arguments as commands.
+- Record a run as `interrupted` when it is stopped while its command is being launched.
+  Before, the attempt was left for `recover`, and on Windows a suspended process could
+  remain.
 - Show run IDs, return codes, source-only labels and verified stdout and stderr
   changes in branch comparisons. Missing capture gives an unknown change.
   Bare `compare` and `compare --from` keep their selection rules.
