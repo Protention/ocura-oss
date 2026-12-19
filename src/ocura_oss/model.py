@@ -421,7 +421,8 @@ class ObservedFilter:
 
     One of ``choices`` must match. Whole numbers match exactly, and other numbers to
     six significant digits, or within ``percent`` of the choice. ``low`` and ``high``
-    bound a range, ends included. Text that is not a number matches exactly.
+    bound a range, and a value matching an end is inside it. Text that is not a number
+    matches exactly.
     """
 
     key: str
@@ -462,23 +463,33 @@ class ObservedFilter:
         number = _decimal(value)
         if self.low is not None or self.high is not None:
             low, high = _decimal(self.low or ""), _decimal(self.high or "")
-            above = low is None or (number is not None and number >= low)
-            return number is not None and above and (high is None or number <= high)
+            return (
+                number is not None
+                and (low is None or number >= low or self._same(value, number, self.low, low))
+                and (high is None or number <= high or self._same(value, number, self.high, high))
+            )
         for choice in self.choices:
             wanted = _decimal(choice)
             if number is None or wanted is None:
                 if value == choice:
                     return True
-            elif self.percent is None and _WHOLE.fullmatch(value) and _WHOLE.fullmatch(choice):
-                if number == wanted:
-                    return True
-            else:
-                share = decimal.Decimal(self.percent or "1e-6") / (100 if self.percent else 1)
-                # Rounding the difference cannot matter at six digits.
-                with decimal.localcontext(_WIDE):
-                    if abs(number - wanted) <= share * abs(wanted):
-                        return True
+            elif self._same(value, number, choice, wanted):
+                return True
         return False
+
+    def _same(
+        self, value: str, number: decimal.Decimal, text: str | None, wanted: decimal.Decimal
+    ) -> bool:
+        """Whether a value is the wanted number, as closely as its kind is compared."""
+        if self.percent is None and _WHOLE.fullmatch(value) and _WHOLE.fullmatch(text or ""):
+            return number == wanted
+        share = decimal.Decimal(self.percent or "1e-6") / (100 if self.percent else 1)
+        # Rounding the difference cannot matter at six digits.
+        with decimal.localcontext(_WIDE):
+            try:
+                return abs(number - wanted) <= share * abs(wanted)
+            except decimal.Overflow:
+                return number == wanted
 
 
 _WHOLE = re.compile(r"[-+]?[0-9]+")
@@ -486,10 +497,13 @@ _WIDE = decimal.Context(Emax=decimal.MAX_EMAX, Emin=decimal.MIN_EMIN)
 
 
 def _decimal(text: str) -> decimal.Decimal | None:
-    """Return the number *text* writes, or None. 0012 is not a number."""
+    """Return the number *text* writes, or None. 0012 is not a number, nor is 1e(10**20)."""
     if not _NUMBER.fullmatch(text) or _PADDED.match(text):
         return None
-    return decimal.Decimal(text)
+    try:
+        return decimal.Decimal(text)
+    except decimal.InvalidOperation:
+        return None
 
 
 @dataclass(frozen=True)
@@ -1406,14 +1420,8 @@ def _same_value(one: str, other: str) -> bool:
     """Whether two texts are equal or exactly the same number. 00123 is not a number."""
     if one == other:
         return True
-    if any(not _NUMBER.fullmatch(text) or _PADDED.match(text) for text in (one, other)):
-        return False
-    import decimal
-
-    try:
-        return decimal.Decimal(one) == decimal.Decimal(other)
-    except decimal.InvalidOperation:
-        return False
+    number = _decimal(one)
+    return number is not None and number == _decimal(other)
 
 
 @dataclass(frozen=True)

@@ -857,6 +857,9 @@ class ComparisonTests(ObserveTestCase):
         for text, value, expected in (
             ("lr=1e-5..3e-4", "0.0003", True),
             ("lr=1e-5..3e-4", "0.00031", False),
+            ("lr=1e-5..3e-4", "0.0003000000142492354", True),  # float32 at the upper end
+            ("d=0.7..", "0.699999988079071", True),  # and below the lower one
+            ("batch=..64", "64.001", False),
             ("lr=..1e-3", "1e-9", True),
             ("lr=1e-4..", "x", False),
             ("lr=1e-4..", "1e-5", False),
@@ -871,6 +874,8 @@ class ComparisonTests(ObserveTestCase):
             ("seed=12345678901234567890123", "12345678901234567890124", False),
             ("fast=true", "True", False),
             ("name=a~b", "a~b", True),
+            ("x=5", "1e99999999999999999999", False),  # too large to be a number
+            ("x=-9e999999999999999999~5%", "9e999999999999999999", False),
         ):
             with self.subTest(text=text, value=value):
                 self.assertEqual(model.ObservedFilter.parse(text).matches(value), expected)

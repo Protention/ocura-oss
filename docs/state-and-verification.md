@@ -506,8 +506,10 @@ For these two sources only, Ocura OSS adds a temporary directory to `PYTHONPATH`
 
 Only unfinished attempts with mappings carry `requires: ["observed-recovery"]`.
 Ocura OSS 0.9.0 can read a completed run and ignore its optional `observed` field.
-It refuses to recover a marked attempt, leaving that journal for a version that
-understands the mappings. Run `recover` with this build or another capable reader.
+While a marked attempt is unfinished, 0.9.0's `attempts` and `recover` stop with an
+error that names it and do nothing else, so other abandoned attempts wait as well. Its
+`verify` and `runs` still work. The journal is left for a version that understands the
+mappings: run `recover` with 0.10 or later.
 Recovery preserves launch values already written to the journal. A Python value
 reported only at exit may be unavailable if the recorder stopped before saving
 the run. Earlier development builds wrote some unmarked mapped attempts. Use a

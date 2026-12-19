@@ -343,16 +343,16 @@ class _FakeProcess:
         empty = io.BytesIO(b"")
         self.stdout = empty
         self.stderr = io.BytesIO(b"")
-        self._wait_calls = 0
+        self._polls = 0
         self.terminated = False
 
     def poll(self):
-        return None
+        self._polls += 1
+        if self._polls == 1:
+            raise KeyboardInterrupt
+        return -2
 
     def wait(self, timeout=None):
-        self._wait_calls += 1
-        if self._wait_calls == 1:
-            raise KeyboardInterrupt
         return -2
 
     def terminate(self):
