@@ -20,9 +20,7 @@ from ocura_oss import (
     api,
     branching,
     demo,
-    extensions,
     logstorage,
-    mcp,
     model,
     runner,
     store,
@@ -865,6 +863,8 @@ def _dispatch(args: argparse.Namespace, command_tail: list[str]) -> int:
     if name == "ext":
         return _ext(args, command_tail)
     if name == "mcp":
+        from ocura_oss import mcp  # Not loaded for other commands.
+
         root = store.resolve_root(args.root)  # Fixed now, whatever the client does later.
         allowed = [mcp.words(text) for text in args.allow_run]
         return mcp.Server(main, root, archive=args.archive, allowed=allowed).serve()
@@ -968,6 +968,8 @@ def _settings(args: argparse.Namespace) -> int:
 def _ext(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
     if args.list == (args.name is not None):
         raise StoreError("give a command's name, or --list", code="invalid_input")
+    from ocura_oss import extensions  # Its entry-point lookup is slow to import.
+
     if args.name is not None:
         return extensions.run(args.name, command_tail, debug=args.debug)
     commands = extensions.installed()
@@ -1058,6 +1060,8 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
     mirror = not (args.quiet or args.json)
 
     def announce(attempt: model.Attempt) -> None:
+        from ocura_oss import mcp
+
         with contextlib.suppress(OSError):  # The run goes on without its reader.
             print(json.dumps(mcp.identify(attempt)), flush=True)
 
