@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import datetime
+import decimal
 import enum
 import hashlib
 import json
@@ -12,12 +13,14 @@ import math
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
+from typing import Literal
 
 SCHEMA_VERSION = 4
 OLDEST_READABLE_SCHEMA = 3
 # Features a record may name under ``requires`` that this version understands.
-FEATURES: frozenset[str] = frozenset()
+OBSERVED_RECOVERY = "observed-recovery"
+FEATURES = frozenset({OBSERVED_RECOVERY})
 CHECKSUM_ALGORITHM = "sha256"
 TERMINAL_KIND = "terminal"
 MASKED_ARGUMENT = "<masked>"
@@ -344,6 +347,7 @@ def parameter_delta(
     inherited = {}
     added = {}
     changed = {}
+    source_only = {}
     for key in sorted(set(source_parameters) | set(child_parameters)):
         in_source = key in source_parameters
         in_child = key in child_parameters
@@ -357,7 +361,9 @@ def parameter_delta(
                 }
         elif in_child:
             added[key] = child_parameters[key]
-    return ParameterDelta(inherited=inherited, added=added, changed=changed)
+        else:
+            source_only[key] = source_parameters[key]
+    return ParameterDelta(inherited, added, changed, source_only)
 
 
 @dataclass(frozen=True)
@@ -382,8 +388,8 @@ class Pathway:
     created_at: str
     parent_pathway_id: str | None
     source_branch_point_id: str | None
-    reason: str
-    parameters: Mapping[str, str]
+    reason: str = field(repr=False)
+    parameters: Mapping[str, str] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -392,6 +398,112 @@ class FileDigest:
 
     bytes: int
     sha256: str
+
+
+@dataclass(frozen=True)
+class Observed:
+    """One value read at launch or reported by the Python program at exit.
+
+    ``source`` is the mapping, such as ``arg:--batch``. ``value`` is ``None`` when it
+    could not be observed, and ``reason`` then says why. ``type`` is the value's Python
+    type, or None for text that only the command gives a type.
+    """
+
+    source: str
+    value: str | None = field(repr=False)
+    reason: str | None = None
+    type: str | None = None
+
+
+@dataclass(frozen=True)
+class ObservedFilter:
+    """Which observed values a listing keeps, read from text such as ``lr=1e-5..3e-4``.
+
+    One of ``choices`` must match. Whole numbers match exactly, and other numbers to
+    six significant digits, or within ``percent`` of the choice. ``low`` and ``high``
+    bound a range, and a value matching an end is inside it. Text that is not a number
+    matches exactly.
+    """
+
+    key: str
+    choices: tuple[str, ...] = ()
+    low: str | None = None
+    high: str | None = None
+    percent: str | None = None
+
+    @classmethod
+    def parse(cls, text: str) -> ObservedFilter:
+        """Read ``KEY=VALUE``, ``KEY=A,B``, ``KEY=LOW..HIGH``, or ``KEY=VALUE~N%``."""
+        key, _, wanted = text.partition("=")
+        low, dots, high = wanted.partition("..")
+        near, tilde, percent = wanted.rpartition("~")
+        if dots:
+            found, numbers = cls(key, low=low or None, high=high or None), [low, high]
+        elif tilde and percent.endswith("%"):
+            found, numbers = cls(key, (near,), percent=percent[:-1]), [near, percent[:-1]]
+        else:
+            found, numbers = cls(key, tuple(wanted.split(","))), []
+        given = [_decimal(item) for item in numbers if item or not dots]
+        if (
+            not key
+            or not all(found.choices)
+            or (dots and not given)
+            or None in given
+            or (dots and len(given) == 2 and given[0] > given[1])  # type: ignore[operator]
+            or (found.percent is not None and given[1] < 0)  # type: ignore[operator]
+        ):
+            raise ValidationError(
+                f"observed filter {text!a} must be KEY=VALUE, KEY=A,B, KEY=LOW..HIGH,"
+                " or KEY=VALUE~N%, with numbers for a range or a share"
+            )
+        return found
+
+    def matches(self, value: str) -> bool:
+        """Whether an observed *value* passes."""
+        number = _decimal(value)
+        if self.low is not None or self.high is not None:
+            low, high = _decimal(self.low or ""), _decimal(self.high or "")
+            return (
+                number is not None
+                and (low is None or number >= low or self._same(value, number, self.low, low))
+                and (high is None or number <= high or self._same(value, number, self.high, high))
+            )
+        for choice in self.choices:
+            wanted = _decimal(choice)
+            if number is None or wanted is None:
+                if value == choice:
+                    return True
+            elif self._same(value, number, choice, wanted):
+                return True
+        return False
+
+    def _same(
+        self, value: str, number: decimal.Decimal, text: str | None, wanted: decimal.Decimal
+    ) -> bool:
+        """Whether a value is the wanted number, as closely as its kind is compared."""
+        if self.percent is None and _WHOLE.fullmatch(value) and _WHOLE.fullmatch(text or ""):
+            return number == wanted
+        share = decimal.Decimal(self.percent or "1e-6") / (100 if self.percent else 1)
+        # Rounding the difference cannot matter at six digits.
+        with decimal.localcontext(_WIDE):
+            try:
+                return abs(number - wanted) <= share * abs(wanted)
+            except decimal.Overflow:
+                return number == wanted
+
+
+_WHOLE = re.compile(r"[-+]?[0-9]+")
+_WIDE = decimal.Context(Emax=decimal.MAX_EMAX, Emin=decimal.MIN_EMIN)
+
+
+def _decimal(text: str) -> decimal.Decimal | None:
+    """Return the number *text* writes, or None. 0012 is not a number, nor is 1e(10**20)."""
+    if not _NUMBER.fullmatch(text) or _PADDED.match(text):
+        return None
+    try:
+        return decimal.Decimal(text)
+    except decimal.InvalidOperation:
+        return None
 
 
 @dataclass(frozen=True)
@@ -410,7 +522,11 @@ class RunContext:
 
 @dataclass(frozen=True)
 class RunRecord:
-    """One recorded command attempt and its referenced output logs."""
+    """One recorded command attempt and its referenced output logs.
+
+    Keep user inputs out of automatic Python display. Explicit access and
+    serialization still expose the full record.
+    """
 
     id: str
     pathway_id: str
@@ -420,8 +536,8 @@ class RunRecord:
     outcome: Outcome
     return_code: int | None
     launch_error_category: str | None
-    declared_parameters: Mapping[str, str]
-    command: tuple[str, ...]
+    declared_parameters: Mapping[str, str] = field(repr=False)
+    command: tuple[str, ...] = field(repr=False)
     stdout_log: str | None
     stderr_log: str | None
     stdout_bytes: int | None
@@ -430,7 +546,8 @@ class RunRecord:
     stderr_sha256: str | None
     output_capture: OutputCapture = OutputCapture.FULL
     masked_arguments: tuple[int, ...] = ()
-    context: RunContext | None = None
+    context: RunContext | None = field(default=None, repr=False)
+    observed: Mapping[str, Observed] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -444,13 +561,14 @@ class Attempt:
     pathway_id: str
     branch_point_id: str
     started_at: str
-    declared_parameters: Mapping[str, str]
-    command: tuple[str, ...]
+    declared_parameters: Mapping[str, str] = field(repr=False)
+    command: tuple[str, ...] = field(repr=False)
     stdout_log: str | None
     stderr_log: str | None
     output_capture: OutputCapture = OutputCapture.FULL
     masked_arguments: tuple[int, ...] = ()
-    context: RunContext | None = None
+    context: RunContext | None = field(default=None, repr=False)
+    observed: Mapping[str, Observed] | None = field(default=None, repr=False)
 
     @property
     def run_id(self) -> str:
@@ -480,8 +598,8 @@ class Note:
 
     run_id: str
     updated_at: str
-    text: str
-    tags: tuple[str, ...]
+    text: str = field(repr=False)
+    tags: tuple[str, ...] = field(repr=False)
 
     @property
     def id(self) -> str:
@@ -604,6 +722,32 @@ def _context(value: object) -> RunContext | None:
     return RunContext(platform=platform, git_revision=revision, git_dirty=dirty, files=files)
 
 
+def _observed_entry(observed: Mapping[str, Observed] | None) -> dict:
+    """Return the optional ``observed`` payload field, absent without a mapping."""
+    if observed is None:
+        return {}
+    return {"observed": {key: asdict(item) for key, item in sorted(observed.items())}}
+
+
+def _observed(value: object) -> dict[str, Observed] | None:
+    if value is None:
+        return None
+    _require(isinstance(value, dict), "observed must be an object")
+    assert isinstance(value, dict)
+    observed = {}
+    for key, item in value.items():
+        label = f"observed[{key}]"
+        _require(isinstance(item, dict), f"{label} must be an object")
+        found = item.get("value")
+        observed[key] = Observed(
+            source=_string(item.get("source"), f"{label}.source"),
+            value=None if found is None else _string(found, f"{label}.value", allow_empty=True),
+            reason=_optional_string(item.get("reason"), f"{label}.reason"),
+            type=_optional_string(item.get("type"), f"{label}.type"),
+        )
+    return observed
+
+
 def ledger_to_payload(ledger: Ledger) -> dict:
     return {
         "id": ledger.id,
@@ -675,6 +819,7 @@ def run_to_payload(record: RunRecord) -> dict:
         "stdout_sha256": record.stdout_sha256,
         "stderr_sha256": record.stderr_sha256,
         **_context_entry(record.context),
+        **_observed_entry(record.observed),
     }
 
 
@@ -751,6 +896,7 @@ def run_from_payload(payload: object) -> RunRecord:
         output_capture=capture,
         masked_arguments=masked,
         context=_context(payload.get("context")),
+        observed=_observed(payload.get("observed")),
     )
 
 
@@ -767,6 +913,10 @@ def attempt_to_payload(attempt: Attempt) -> dict:
         "stdout_log": attempt.stdout_log,
         "stderr_log": attempt.stderr_log,
         **_context_entry(attempt.context),
+        **_observed_entry(attempt.observed),
+        # A reader that ignores observations can inspect a final run, but it
+        # would silently discard the values when closing an abandoned attempt.
+        **({"requires": [OBSERVED_RECOVERY]} if attempt.observed is not None else {}),
     }
 
 
@@ -791,6 +941,7 @@ def attempt_from_payload(payload: object) -> Attempt:
         output_capture=capture,
         masked_arguments=masked,
         context=_context(payload.get("context")),
+        observed=_observed(payload.get("observed")),
     )
 
 
@@ -841,8 +992,8 @@ def working_payload(schema_version: int, kind: str, payload: Mapping[str, object
     for name in _STREAMS:
         entry = streams.get(name, {})
         _require(isinstance(entry, dict), f"streams.{name} must be an object")
-        for field in fields:
-            working[f"{name}_{field}"] = entry.get(field)
+        for key in fields:
+            working[f"{name}_{key}"] = entry.get(key)
     return working
 
 
@@ -986,8 +1137,8 @@ class PathwaySummary:
     parent_pathway_id: str | None
     source_branch_point_id: str | None
     created_at: str
-    reason: str
-    parameters: Mapping[str, str]
+    reason: str = field(repr=False)
+    parameters: Mapping[str, str] = field(repr=False)
     has_terminal_evidence: bool
 
     def to_dict(self) -> dict:
@@ -1024,11 +1175,12 @@ class BranchPointSummary:
 
 @dataclass(frozen=True)
 class ParameterDelta:
-    """Inherited, added, and changed declared parameters."""
+    """Declared parameters on both sides and labels unique to either run."""
 
     inherited: Mapping[str, str]
     added: Mapping[str, str]
     changed: Mapping[str, Mapping[str, str]]
+    source_only: Mapping[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -1037,6 +1189,7 @@ class ParameterDelta:
             "changed": {
                 key: dict(sorted(value.items())) for key, value in sorted(self.changed.items())
             },
+            **({"source_only": dict(sorted(self.source_only.items()))} if self.source_only else {}),
         }
 
     def phrase(self) -> str:
@@ -1045,9 +1198,406 @@ class ParameterDelta:
             parts.append(f"added {key}={value}")
         for key, delta in sorted(self.changed.items()):
             parts.append(f"changed {key} ({delta['source']} -> {delta['child']})")
+        for key, value in sorted(self.source_only.items()):
+            parts.append(f"source only {key}={value}")
         for key, value in sorted(self.inherited.items()):
             parts.append(f"inherited {key}={value}")
         return "; ".join(parts) if parts else "(none)"
+
+
+@dataclass(frozen=True)
+class CommandDelta:
+    """How a child run's recorded command differs from its source run's.
+
+    ``changes`` pairs the tokens that differ, as ``(source, child)``; an option before
+    a changed value is kept with it. ``masked`` means at least one token was recorded
+    masked, so its values could not be compared. ``absent_parameters`` are the labels
+    the child run added or changed whose values do not appear in its command.
+    """
+
+    changes: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]
+    masked: bool
+    absent_parameters: Mapping[str, str]
+
+    def to_dict(self, *, include_command: bool = False) -> dict:
+        payload: dict = {
+            "changed": bool(self.changes),
+            "masked": self.masked,
+            "absent_parameters": dict(sorted(self.absent_parameters.items())),
+        }
+        if include_command:
+            payload["changes"] = [
+                {"source": list(source), "child": list(child)} for source, child in self.changes
+            ]
+        return payload
+
+    def phrase(self, *, include_command: bool = False) -> str:
+        if not self.changes:
+            return "unchanged outside masked arguments" if self.masked else "unchanged"
+        if not include_command:
+            return "changed (--command shows how)"
+        parts = []
+        for source, child in self.changes:
+            before, after = " ".join(map(_shown, source)), " ".join(map(_shown, child))
+            if source and child:
+                parts.append(f"changed {before} -> {after}")
+            else:
+                parts.append(f"added {after}" if child else f"removed {before}")
+        return "; ".join(parts)
+
+
+def _shown(token: str) -> str:
+    """Quote a token that would not read as one word on one line."""
+    plain = token.isascii() and token.isprintable() and not set(token) & set(' "')
+    return token if token and plain else json.dumps(token)
+
+
+def command_delta(
+    source: RunRecord, child: RunRecord, parameters: ParameterDelta | None = None
+) -> CommandDelta:
+    import difflib
+
+    # Pairing each token with whether it was masked keeps a real "<masked>" distinct.
+    before, after = (
+        [(token, index in run.masked_arguments) for index, token in enumerate(run.command)]
+        for run in (source, child)
+    )
+    changes = []
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    # Matching slows down on many repeated tokens, so equal commands skip it.
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes() if before != after else ():
+        if tag == "equal":
+            continue
+        if tag == "replace" and i1 and before[i1 - 1] == after[j1 - 1]:
+            kept = source.command[i1 - 1].startswith("-")
+            i1, j1 = i1 - kept, j1 - kept
+        changes.append((source.command[i1:i2], child.command[j1:j2]))
+    labels = {}
+    if parameters is not None:
+        labels = {**parameters.added, **{k: v["child"] for k, v in parameters.changed.items()}}
+    # A masked token might hold the value, so nothing is reported as absent then.
+    absent = {} if child.masked_arguments else labels
+    known = {key for key, item in (child.observed or {}).items() if item.value is not None}
+    return CommandDelta(
+        changes=tuple(changes),
+        masked=bool(source.masked_arguments or child.masked_arguments),
+        absent_parameters={
+            key: value
+            for key, value in absent.items()
+            if key not in known and not _appears(value, child.command)
+        },
+    )
+
+
+def _appears(value: str, command: Sequence[str]) -> bool:
+    """Whether *value* is in a token as a whole word or number: 4 is not in 48 or -4."""
+    if _NUMBER.fullmatch(value):
+        number = re.compile(rf"(?<![\w.]){_NUMBER.pattern}(?![\w.])")
+        # A short option may be joined to its value, as in -b4.
+        plain = (re.sub(r"^-[A-Za-z](?=[-+.0-9])", "", token) for token in command)
+        return any(_same_value(value, item) for token in plain for item in number.findall(token))
+    pattern = re.compile(rf"(?<![\w.]){re.escape(value)}(?!\w|\.\w)")
+    return not value or any(pattern.search(token) for token in command)
+
+
+@dataclass(frozen=True)
+class ObservedDelta:
+    """How the values observed for two runs differ, by parameter key.
+
+    ``changed`` and ``unchanged`` hold keys observed in both runs. A value is unchanged
+    when its text and type are, and ``changed`` names the types where those differ.
+    ``unknown`` holds keys that at least one run did not observe, and those whose text is
+    the same while only one run has its type. ``remapped`` names keys read from a
+    different source in each run. ``contradicted`` holds the child run's labels that
+    differ from what it observed.
+    """
+
+    changed: Mapping[str, Mapping[str, str]]
+    unchanged: Mapping[str, str]
+    unknown: Mapping[str, Mapping[str, str | None]]
+    remapped: tuple[str, ...]
+    contradicted: Mapping[str, Mapping[str, str]]
+
+    def to_dict(self) -> dict:
+        return {
+            "changed": {key: dict(value) for key, value in sorted(self.changed.items())},
+            "unchanged": dict(sorted(self.unchanged.items())),
+            "unknown": {key: dict(value) for key, value in sorted(self.unknown.items())},
+            "remapped": list(self.remapped),
+            "contradicted": {k: dict(value) for k, value in sorted(self.contradicted.items())},
+        }
+
+    def phrase(self) -> str:
+        parts = []
+        for key, value in sorted(self.changed.items()):
+            before, after = (
+                _shown(value[side]) + (f" as {value[f'{side}_type']}" if len(value) > 2 else "")
+                for side in ("source", "child")
+            )
+            parts.append(f"changed {key} ({before} -> {after})")
+        for key, sides in sorted(self.unknown.items()):
+            before, after = (
+                "not observed" if side is None else _shown(side)
+                for side in (sides["source"], sides["child"])
+            )
+            parts.append(f"unknown {key} ({before} -> {after})")
+        remapped = set(self.remapped)
+        for key, reading in sorted(self.unchanged.items()):
+            entry = f"{key}={_shown(reading)}"
+            if key in remapped:
+                parts.append(f"{entry} (same value, different source)")
+            else:
+                parts.append(f"unchanged {entry}")
+        parts += [
+            f"{key} was read from a different source"
+            for key in self.remapped
+            if key not in self.unchanged
+        ]
+        return "; ".join(parts) if parts else "(none)"
+
+
+def observed_delta(source: RunRecord, child: RunRecord) -> ObservedDelta | None:
+    """Compare what two runs observed, or return None when neither has a mapping."""
+    if source.observed is None and child.observed is None:
+        return None
+    before, after = source.observed or {}, child.observed or {}
+    changed: dict[str, dict[str, str]] = {}
+    unchanged: dict[str, str] = {}
+    unknown: dict[str, dict[str, str | None]] = {}
+    for key in sorted(before.keys() | after.keys()):
+        (old, was), (new, now) = (
+            (side[key].value, side[key].type) if key in side else (None, None)
+            for side in (before, after)
+        )
+        # Text without a type may or may not be the value that a type gives. Only a
+        # development version recorded a file's value without one.
+        untyped = (was is None) != (now is None) or (
+            was is None
+            and all(
+                key in side and side[key].source.startswith("file:") for side in (before, after)
+            )
+        )
+        if old is None or new is None or (untyped and _same_value(old, new)):
+            unknown[key] = {"source": old, "child": new}
+        elif was is not None and now is not None and was != now:
+            changed[key] = {"source": old, "child": new, "source_type": was, "child_type": now}
+        elif old == new:
+            unchanged[key] = new
+        else:
+            changed[key] = {"source": old, "child": new}
+    return ObservedDelta(
+        changed=changed,
+        unchanged=unchanged,
+        unknown=unknown,
+        remapped=tuple(
+            key
+            for key in sorted(before.keys() & after.keys())
+            if before[key].source != after[key].source
+        ),
+        contradicted=contradicted_labels(child),
+    )
+
+
+def contradicted_labels(record: RunRecord) -> dict[str, dict[str, str]]:
+    """Labels that disagree with this run's own observations."""
+    contradicted = {}
+    for key, item in (record.observed or {}).items():
+        value, kind = item.value, item.type
+        if value is None or key not in record.declared_parameters:
+            continue
+        label = record.declared_parameters[key]
+        text = label.lower() if kind in ("bool", "numpy.bool") else label
+        if text != value and (kind in ("str", "numpy.str_") or not _same_value(text, value)):
+            contradicted[key] = {"label": label, "observed": value}
+    return contradicted
+
+
+_NUMBER = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
+_PADDED = re.compile(r"[-+]?0[0-9]")
+
+
+def _same_value(one: str, other: str) -> bool:
+    """Whether two texts are equal or exactly the same number. 00123 is not a number."""
+    if one == other:
+        return True
+    number = _decimal(one)
+    return number is not None and number == _decimal(other)
+
+
+@dataclass(frozen=True)
+class ContextDelta:
+    """How the launch context two runs recorded differs.
+
+    ``changed`` maps each recorded fact that differs to its ``source`` and ``child``
+    values, None where that run did not record it. A file's value is its SHA-256. It is
+    empty unless both runs recorded context. ``both_dirty`` means both work trees had
+    uncommitted changes, which a revision does not describe.
+    """
+
+    source_recorded: bool
+    child_recorded: bool
+    changed: Mapping[str, Mapping[str, str | None]]
+    both_dirty: bool
+
+    def to_dict(self) -> dict:
+        return {
+            "source_recorded": self.source_recorded,
+            "child_recorded": self.child_recorded,
+            "changed": {key: dict(value) for key, value in sorted(self.changed.items())},
+            "both_dirty": self.both_dirty,
+        }
+
+    def phrase(self) -> str:
+        if not (self.source_recorded and self.child_recorded):
+            if self.source_recorded or self.child_recorded:
+                return f"recorded only for the {'source' if self.source_recorded else 'child'} run"
+            return "not recorded"
+        parts = []
+        for key, value in sorted(self.changed.items()):
+            before, after = (
+                "not recorded" if side is None else side[:12] if len(side) >= 40 else side
+                for side in (value["source"], value["child"])
+            )
+            parts.append(f"changed {_shown(key)} ({before} -> {after})")
+        if self.both_dirty:
+            parts.append("both runs had uncommitted changes, which are not compared")
+        return "; ".join(parts) if parts else "unchanged"
+
+
+def context_delta(source: RunContext | None, child: RunContext | None) -> ContextDelta:
+    before, after = _context_facts(source), _context_facts(child)
+    both = source is not None and child is not None
+    return ContextDelta(
+        source_recorded=source is not None,
+        child_recorded=child is not None,
+        changed={
+            key: {"source": before.get(key), "child": after.get(key)}
+            for key in before.keys() | after.keys()
+            if both and before.get(key) != after.get(key)
+        },
+        both_dirty=both and before.get("git.dirty") == after.get("git.dirty") == "true",
+    )
+
+
+def _context_facts(context: RunContext | None) -> dict[str, str]:
+    if context is None:
+        return {}
+    facts = {f"platform.{key}": value for key, value in (context.platform or {}).items()}
+    if context.git_revision is not None:
+        facts["git.revision"] = context.git_revision
+    if context.git_dirty is not None:
+        facts["git.dirty"] = str(context.git_dirty).lower()
+    facts.update((f"file:{name}", digest.sha256) for name, digest in context.files.items())
+    return facts
+
+
+@dataclass(frozen=True)
+class StreamDelta:
+    """Comparison of original stream bytes. Missing capture makes a change unknown."""
+
+    before_bytes: int | None
+    after_bytes: int | None
+    changed: bool | None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    def phrase(self) -> str:
+        if self.changed is None:
+            return "unknown (capture missing)"
+        state = "changed" if self.changed else "unchanged"
+        return f"{state} ({self.before_bytes} -> {self.after_bytes} bytes)"
+
+
+def output_delta(before: RunRecord, after: RunRecord) -> dict[str, StreamDelta]:
+    """Compare sizes and hashes after the caller has verified both runs' logs."""
+    result = {}
+    for stream, size, digest, new_size, new_digest in (
+        (
+            "stdout",
+            before.stdout_bytes,
+            before.stdout_sha256,
+            after.stdout_bytes,
+            after.stdout_sha256,
+        ),
+        (
+            "stderr",
+            before.stderr_bytes,
+            before.stderr_sha256,
+            after.stderr_bytes,
+            after.stderr_sha256,
+        ),
+    ):
+        changed = None
+        if digest is not None and new_digest is not None:
+            changed = size != new_size or digest != new_digest
+        result[stream] = StreamDelta(size, new_size, changed)
+    return result
+
+
+RunRelationship = Literal["same_pathway", "left_from_right", "right_from_left", "no_direct_branch"]
+
+
+@dataclass(frozen=True)
+class RunComparison:
+    """Two finished runs in caller order. Their relationship is recorded separately.
+
+    Labels and observations are grouped by name only. A masked command cannot
+    be compared. The text and JSON views omit context values and file names.
+    """
+
+    left: RunSummary
+    right: RunSummary
+    relationship: RunRelationship
+    parameters: Mapping[str, tuple[str, ...]]
+    command: CommandDelta | None = field(repr=False)
+    observed: Mapping[str, tuple[str, ...]] | None
+    context: ContextDelta = field(repr=False)
+    output: Mapping[str, StreamDelta]
+
+    def _context_names(self, *, missing: bool) -> tuple[str, ...]:
+        names = {
+            "files" if name.startswith("file:") else name
+            for name, sides in self.context.changed.items()
+            if (None in sides.values()) == missing
+        }
+        return tuple(sorted(names))
+
+    @property
+    def changed_context(self) -> tuple[str, ...]:
+        """Facts measured on both sides that differ, grouping file names together."""
+        return self._context_names(missing=False)
+
+    @property
+    def unknown_context(self) -> tuple[str, ...]:
+        """Facts present on one side only when both runs recorded context."""
+        return self._context_names(missing=True)
+
+    def to_dict(self, *, include_command: bool = False) -> dict:
+        command: dict = {
+            "masked": self.command is None,
+            "changed": bool(self.command.changes) if self.command else None,
+        }
+        if self.command and include_command:
+            command["changes"] = [
+                {"left": list(a), "right": list(b)} for a, b in self.command.changes
+            ]
+        return {
+            "left": self.left.to_dict(),
+            "right": self.right.to_dict(),
+            "relationship": self.relationship,
+            "parameters": {k: list(v) for k, v in self.parameters.items()},
+            "command": command,
+            "observed": {k: list(v) for k, v in self.observed.items()} if self.observed else None,
+            "context": {
+                "left_recorded": self.context.source_recorded,
+                "right_recorded": self.context.child_recorded,
+                "both_dirty": self.context.both_dirty,
+                "changed": list(self.changed_context),
+                "unknown": list(self.unknown_context),
+            },
+            "output": {k: v.to_dict() for k, v in self.output.items()},
+        }
 
 
 @dataclass(frozen=True)
@@ -1055,15 +1605,20 @@ class ChildComparison:
     """Comparison of one child pathway with its source run."""
 
     pathway_id: str
-    reason: str
+    reason: str = field(repr=False)
     source_branch_point_id: str
-    parameters: ParameterDelta
+    parameters: ParameterDelta = field(repr=False)
     source_run: RunSummary
     child_run: RunSummary | None
-    run_parameters: ParameterDelta | None
+    run_parameters: ParameterDelta | None = field(repr=False)
     missing_evidence: bool
+    command: CommandDelta | None = field(default=None, repr=False)
+    context: ContextDelta | None = field(default=None, repr=False)
+    observed: ObservedDelta | None = field(default=None, repr=False)
+    output: Mapping[str, StreamDelta] | None = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self, *, include_command: bool = False) -> dict:
+        command, context = self.command, self.context
         return {
             "pathway_id": self.pathway_id,
             "reason": self.reason,
@@ -1072,6 +1627,10 @@ class ChildComparison:
             "source_run": self.source_run.to_dict(),
             "child_run": self.child_run.to_dict() if self.child_run else None,
             "run_parameters": (self.run_parameters.to_dict() if self.run_parameters else None),
+            "command": (command.to_dict(include_command=include_command) if command else None),
+            "context": context.to_dict() if context else None,
+            "observed": self.observed.to_dict() if self.observed else None,
+            "output": {k: v.to_dict() for k, v in self.output.items()} if self.output else None,
             "missing_evidence": self.missing_evidence,
         }
 
@@ -1086,11 +1645,11 @@ class ComparisonResult:
     source_run: RunSummary
     children: tuple[ChildComparison, ...]
 
-    def to_dict(self) -> dict:
+    def to_dict(self, *, include_command: bool = False) -> dict:
         return {
             "state": self.state.value,
             "source_branch_point_id": self.source_branch_point_id,
             "source_pathway_id": self.source_pathway_id,
             "source_run": self.source_run.to_dict(),
-            "children": [child.to_dict() for child in self.children],
+            "children": [child.to_dict(include_command=include_command) for child in self.children],
         }

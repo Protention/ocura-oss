@@ -1,6 +1,6 @@
 # Scripts and AI agents
 
-Version 0.9.0.
+Version 0.10.0.
 
 Version 0.8 renamed stored IDs and JSON keys; the [naming guide](naming-migration.md)
 maps the names used before 0.8.
@@ -12,7 +12,46 @@ variations, with reasons, outputs, and verification.
 An agent whose client speaks the Model Context Protocol can also read the ledger
 through [`ocura-oss mcp`](cli.md#mcp), which offers `runs`, `show`, `logs`, `compare`,
 `verify`, and `attempts` as tools, and keep a run's [note and tags](cli.md#note-and-tag)
-with `note` and `tag`. Recording still goes through the commands below.
+with `note` and `tag`. It can record runs only if the server was started with
+[`--allow-run`](cli.md#let-a-client-record-runs). Otherwise, use the commands below.
+
+## Decide what a job may save
+
+In an initialized project, choose the least detail the job needs. Ordinary
+runs save arguments and output. `--json-errors` keeps child output out of the
+response but still saves logs by default.
+
+For a status check on the unlabeled default pathway, mask the entire command
+and skip logs, streaming, labels, context and observations.
+
+```console
+ocura-oss run --minimal --json-errors -- python check.py
+```
+
+When a job needs mapped values, review the matching `ocura-oss.toml` section,
+including any `!` overrides. Replace `DIGEST` below with the SHA-256 of the
+reviewed file from separately controlled configuration. Recomputing it from
+the current checkout on every invocation defeats the check.
+
+```console
+ocura-oss run --observe --observe-sha256 DIGEST --no-capture --json-errors -- python train.py
+```
+
+With this command, arguments and mapped values remain on disk. A changed file
+or missing section stops the job before launch. An unavailable reading within
+a valid section can still accompany a successful command. Check
+`observation_counts.unavailable` before relying on the result. The digest
+covers neither the workload nor its inputs.
+
+When using `runs --observed` or the MCP `runs` tool, check the optional
+[`mixed_sources` and `mixed_types` lists](cli.md#runs-and-show) before grouping
+matches. They cover one page. If you need to pool pages, compare each
+reading's `source` and `type` in `show` or use `runs --all` from the CLI.
+
+Treat `show`, `logs` and branch comparisons as potential disclosures to the
+caller, including through MCP. `--archive` still permits reads. If an agent
+only needs a comparison, consider sharing the reviewed two-ID summary
+without `--command`. Check even the names and IDs before sharing.
 
 ## Command workflow
 
@@ -66,9 +105,9 @@ it stops the command and still returns a recorded `interrupted` result. If a `ru
 process is killed instead, its attempt remains unfinished. `attempts --json` lists it, `verify --json` reports it as a problem, and
 `recover --json` closes it as `abandoned` once the command itself has stopped.
 
-On the `examples/0.9` branch, the [CI-report example](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/ci_report/README.md) demonstrates a failed test
+On the `examples/0.10` branch, the [CI-report example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/ci_report/README.md) demonstrates a failed test
 run, a reasoned fix through the combined operation, and later inspection without
-rerunning the work. The [autoregressive example](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/autoregressive/README.md) is an executable
+rerunning the work. The [autoregressive example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md) is an executable
 client of this interface, with PyTorch/JAX choices and an optional Ray Core executor.
 See [use cases](use-cases.md) for the separate checkout and requirements.
 The [Python API](python-api.md) provides the same operations with typed results.
@@ -80,7 +119,7 @@ the [naming guide](naming-migration.md) lists the replaced names and ID prefixes
 
 | Returned field | Meaning | Use it for |
 | --- | --- | --- |
-| `run_id` | This run record | `logs ID` or `show ID` |
+| `run_id` | This run record | `logs ID`, `show ID` or `compare ID OTHER_RUN_ID` |
 | `branch_point_id` | This run's terminal branch point | `run --from ID --reason TEXT` or `compare --from ID` |
 | `pathway_id` | The pathway containing this run | A later `run --pathway ID` on that same line of work |
 | `outcome` | The recorded execution outcome | Decide what evidence to inspect before continuing |
@@ -94,9 +133,8 @@ ocura-oss show <run-id> --root ./experiment --command --json
 ```
 
 A nonzero workload exit can still return a complete run result with these IDs.
-Retain that result and inspect the logs. An Ocura error envelope is different:
-follow its execution state and known IDs as described below, rather than assuming
-that the workload did not run.
+Retain that result and inspect the logs. When Ocura OSS returns an error envelope,
+check its execution state and known IDs before deciding whether it is safe to retry.
 
 ## Consume saved output
 
@@ -130,8 +168,8 @@ verify the other stream, or verify the complete ledger. Keep the workflow's full
 > attempts and missing evidence explicitly.
 
 An AI agent can follow that instruction inside its existing execution environment.
-The caller supplies command permissions and isolation. Ocura records and checks
-local evidence; its checksums detect inconsistency without authenticating the writer.
+The caller supplies command permissions and isolation. Ocura OSS records and checks
+local evidence. Its checksums detect inconsistency without authenticating the writer.
 When the caller must be able to tell whether records were rewritten afterward, save
 `manifest` output outside the agent's reach and check it with `verify --against`.
 
@@ -155,11 +193,15 @@ lineage, not log contents. A bounded log read verifies the entire selected strea
 before returning the requested original-byte window; bounded output does not
 mean bounded verification I/O. Use `verify` for a whole-ledger check.
 
-Choose a baseline explicitly from the discovered history, then use
-`compare --from ID`. Automatic comparison selects the newest source with child
-pathways, which may be a different experiment once more work is added. Comparison
-reports the newest run for each child pathway; use `runs` to retain earlier retries
-in an account of the experiment.
+To compare two attempts, pass their full run IDs to `compare RUN_A RUN_B --json-errors`
+or the MCP `compare` tool's `runs` array. Check `left.id` and `right.id` in order.
+Each `output` stream has a `changed` flag. Treat `null` as unknown. Use `logs`
+with those same IDs to inspect the actual evidence.
+
+To review planned variations, pin the baseline with `compare --from BRANCH_POINT_ID`.
+It returns the latest run on each child pathway. Bare `compare` selects the newest
+source with children, which may belong to a different experiment. A successful
+exit can still mean `no_branch` or `partial`. Check `state` and the selected run IDs.
 
 For a large history, `runs --limit N --after ID` pages by branch point timestamp
 and ID. A walk in which every page reports `unfinished_attempts: 0` lists every
@@ -188,7 +230,7 @@ the workload never ran. Use `runs`, `show`, and `attempts` at the same root to
 reconcile evidence first. Retain a finalized failure as an attempt, and make any
 retry a deliberate new run. Wait for a running attempt. Recover an abandoned one
 only after its command has stopped; `recover` closes evidence and never restarts
-the workload. Ocura supplies no idempotency key or exactly-once execution guarantee.
+the workload. Ocura OSS supplies no idempotency key or exactly-once execution guarantee.
 
 A combined `run --from` call checks its input, creates the child, then records the
 command. A later storage failure can therefore leave an empty child even when

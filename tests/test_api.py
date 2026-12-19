@@ -20,29 +20,37 @@ class PublicSurfaceTests(unittest.TestCase):
                 "Attempt",
                 "AttemptState",
                 "ChildComparison",
+                "CommandDelta",
                 "ComparisonResult",
                 "ComparisonState",
+                "ContextDelta",
                 "DemoError",
                 "DemoReport",
                 "DemoStep",
                 "FileDigest",
                 "Initialization",
                 "Note",
+                "Observed",
+                "ObservedDelta",
+                "ObservedFilter",
                 "Outcome",
                 "OutputCapture",
                 "ParameterDelta",
                 "Pathway",
                 "RecoveredAttempt",
                 "RecoveryAction",
+                "RunComparison",
                 "RunContext",
                 "RunExecution",
                 "RunSummary",
                 "StateVerification",
                 "Store",
                 "StoreError",
+                "StreamDelta",
                 "__version__",
                 "branch",
                 "compare",
+                "compare_runs",
                 "initialize",
                 "recover",
                 "run",
@@ -161,6 +169,7 @@ class ProgrammaticWorkflowTests(unittest.TestCase):
         for operation in (
             lambda: ocura_oss.run([sys.executable, "-c", "pass"], root=self.root),
             lambda: ocura_oss.compare(root=self.root),
+            lambda: ocura_oss.compare_runs("a", "b", root=self.root),
             lambda: ocura_oss.verify(self.root),
         ):
             with self.subTest(operation=operation), self.assertRaises(ocura_oss.StoreError):
@@ -179,6 +188,7 @@ class ProgrammaticWorkflowTests(unittest.TestCase):
         report = ocura_oss.run_demo(destination)
         self.assertEqual(report.root, destination.resolve())
         self.assertIs(report.comparison.state, ocura_oss.ComparisonState.READY)
+        self.assertEqual((report.root / ".ocura-oss" / ".gitignore").read_bytes(), b"*\n")
         self.assertTrue(ocura_oss.verify(destination).ok)
 
 

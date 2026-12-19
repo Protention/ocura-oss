@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import functools
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,7 +14,7 @@ from ocura_oss import branching, logstorage, model, runner
 from ocura_oss.demo import DemoReport
 from ocura_oss.demo import run_demo as _run_demo
 from ocura_oss.errors import with_execution
-from ocura_oss.model import ComparisonResult, Ledger, Pathway
+from ocura_oss.model import ComparisonResult, Ledger, Pathway, RunComparison
 from ocura_oss.runner import RunExecution
 from ocura_oss.store import RecoveredAttempt, StateVerification, Store, StoreError
 
@@ -57,6 +57,10 @@ def run(
     substitute: bool = False,
     context: bool = False,
     context_files: Iterable[os.PathLike[str] | str] = (),
+    observe: bool = False,
+    observe_sha256: str | None = None,
+    minimal: bool = False,
+    _started: Callable[[model.Attempt], None] | None = None,
 ) -> RunExecution:
     """Run a trusted local command and record terminal evidence.
 
@@ -64,6 +68,15 @@ def run(
     failure is represented by the returned run's outcome and does not raise
     an exception. Invalid state or input raises :class:`StoreError`.
 
+    With ``minimal=True`` every command token is masked, capture and mirroring are
+    disabled, and only the default pathway without labels can be used. This excludes
+    context, substitution, new branches and observations. IDs, outcome, timing and
+    token count remain. The child still receives the complete command.
+
+    Pass ``observe=True`` to require a matching ``ocura-oss.toml`` section
+    and record its mapped values. Otherwise the file is skipped. With observation
+    enabled, ``observe_sha256`` checks the exact mapping bytes against a digest
+    supplied by the caller before any mapped values are read.
     Pass ``capture=False`` to retain no stdout or stderr; the run then records
     that it has no logs. *masked_arguments* lists zero-based positions in
     *command* whose values are replaced by a placeholder in every record. The
@@ -151,7 +164,11 @@ def run(
             substitute=substitute,
             context=context,
             context_files=context_files,
+            observe_values=observe,
+            observe_sha256=observe_sha256,
+            minimal=minimal,
             create_pathway=create_child,
+            started=_started,
         )
     except StoreError as exc:
         exc.ids = {**known_ids, **exc.ids}
@@ -189,6 +206,14 @@ def compare(source_branch_point_id: str | None = None, *, root: _Root = None) ->
     """
     store = _required_store(root)
     return branching.compare(store, source_branch_point_id)
+
+
+def compare_runs(left_run_id: str, right_run_id: str, *, root: _Root = None) -> RunComparison:
+    """Compare two different finished runs by full ID, in the order given.
+
+    Check their records, lineage and captured logs. No branch is required.
+    """
+    return branching.compare_runs(_required_store(root), left_run_id, right_run_id)
 
 
 def verify(root: _Root = None, *, against: Iterable[str] | None = None) -> StateVerification:

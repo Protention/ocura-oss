@@ -1,0 +1,41 @@
+{
+  "schema_version": 4,
+  "kind": "run",
+  "payload": {
+    "id": "run-a5b17807d056453196f6156c794d3e7b",
+    "pathway_id": "pathway-e1a69943528d4d489d012c5620459eb0",
+    "started_at": "2026-12-12T19:53:39.024204+00:00",
+    "finished_at": "2026-12-12T19:53:39.065189+00:00",
+    "duration_seconds": 0.035839,
+    "outcome": "failed",
+    "return_code": 1,
+    "launch_error_category": null,
+    "declared_parameters": {
+      "batch": "8"
+    },
+    "command": [
+      "python3",
+      "train.py",
+      "--batch",
+      "8"
+    ],
+    "masked_arguments": [],
+    "output_capture": "full",
+    "streams": {
+      "stdout": {
+        "log": ".ocura-oss/logs/run-a5b17807d056453196f6156c794d3e7b.stdout.log",
+        "bytes": 10,
+        "sha256": "e9d6bcb3d257a49bfe3be93646761a85924f4da756546663e70c6134357f3e29"
+      },
+      "stderr": {
+        "log": ".ocura-oss/logs/run-a5b17807d056453196f6156c794d3e7b.stderr.log",
+        "bytes": 14,
+        "sha256": "fe08fc094ba48302e6652d45ea52618b1a4d1ed5be323a163836662ff70317c7"
+      }
+    }
+  },
+  "checksum": {
+    "algorithm": "sha256",
+    "value": "89f0303d8e580cde32c26b9067092deb3875161220e6ddba1f2608b571443fd4"
+  }
+}

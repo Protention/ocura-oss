@@ -1,0 +1,17 @@
+{
+  "schema_version": 4,
+  "kind": "pathway",
+  "payload": {
+    "id": "pathway-e1a69943528d4d489d012c5620459eb0",
+    "ledger_id": "ledger-3c54d120ae6a4ed08094b92bb35b3ac5",
+    "created_at": "2026-12-12T19:53:39.019697+00:00",
+    "parent_pathway_id": "pathway-f68201151e774db981d9149b137a501d",
+    "source_branch_point_id": "branch-point-ff8cdba49b8e43d9b9fcfc9952f5aa72",
+    "reason": "try larger batches",
+    "parameters": {}
+  },
+  "checksum": {
+    "algorithm": "sha256",
+    "value": "7d5321be3fc7666175ab6a81723e27b3b43177c903796de5fd237653dd0b66dc"
+  }
+}

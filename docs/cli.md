@@ -1,6 +1,6 @@
 # Command-line reference
 
-Version 0.9.0.
+Version 0.10.0.
 
 Version 0.7 adds opt-in compression and the `logs`, `compress`, and
 `decompress` commands. See [log compression](autocompression.md).
@@ -10,7 +10,7 @@ evidence for a variation. Version 0.8 renamed stored IDs and JSON keys and remov
 the `chokepoints` command and `--atom` option; the [naming guide](naming-migration.md)
 maps the names used before 0.8.
 
-The `ocura-oss` command records trusted local command attempts, creates metadata branches, compares branch evidence, and verifies project-local state.
+The `ocura-oss` command records trusted local command attempts, creates metadata branches, compares runs, and verifies project-local state.
 
 ```text
 ocura-oss COMMAND [OPTIONS]
@@ -31,7 +31,7 @@ Commands run against one project root. Unless `--root PATH` is supplied, the roo
 | `pathways` | List pathway lineage and evidence status |
 | `branch-points` | List terminal evidence boundaries |
 | `branch` | Create a metadata-only child pathway |
-| `compare` | Compare a source run with runs on its child pathways |
+| `compare` | Compare two finished runs or a source with its branches |
 | `verify` | Recheck records, relationships, and referenced logs |
 | `manifest` | Print one checksum line per verified record, to keep elsewhere |
 | `attempts` | List runs that have started and are not yet finalized |
@@ -41,6 +41,7 @@ Commands run against one project root. Unless `--root PATH` is supplied, the roo
 | `compress` | Compress eligible finalized captured logs losslessly |
 | `decompress` | Restore finalized compressed logs to their original bytes |
 | `mcp` | Serve the ledger to an AI agent over the Model Context Protocol |
+| `ext` | Run a command that another installed package adds |
 | `demo` | Run the complete workflow in a new retained directory |
 
 Run `ocura-oss COMMAND --help` for command-specific help, and `ocura-oss --version` to print the installed version.
@@ -129,12 +130,17 @@ See the [fresh caller workflow](automation.md#revisiting-an-experiment).
 
 ### Summary data
 
-Default summaries and listing output omit command arguments, environment values, and log contents. `run` streams child output unless `--quiet` or `--json` is present, so streamed output is separate from the final summary.
+The `run` summary leaves out command tokens, output and [observed values](state-and-verification.md#observed-values). Child output streams to the terminal by default. Use `--quiet` or `--json` to suppress streaming. The `show` command and branch comparisons can reveal saved values.
+
+Text reports escape control characters in reasons, labels and notes to keep each
+entry on one line. JSON retains the original text when decoded. Streamed command
+output and raw logs can contain terminal control sequences. Only display output
+from workloads you trust.
 
 `logs ID` explicitly reads log contents as verified original bytes. Its `--info`
 and `--json` modes emit metadata only.
 
-Raw run records retain command arguments, and log files retain command output. Keep secrets out of command arguments, declared parameters, branch reasons, and output. When a run cannot avoid one, `run --mask-arg` keeps a command token out of the records and `run --no-capture` keeps output off disk; see [keeping sensitive values out of records](state-and-verification.md#keeping-sensitive-values-out-of-records).
+Ordinary runs save arguments and output. Keep secrets out of arguments, labels, reasons, notes and output. When you only need the outcome and timing, use `run --minimal`. See [keeping sensitive values out of records](state-and-verification.md#keeping-sensitive-values-out-of-records).
 
 ## `init`
 
@@ -187,7 +193,8 @@ Run one trusted local command and record terminal evidence.
 ```text
 ocura-oss run [--root PATH] [--pathway ID | --from BRANCH_POINT_ID --reason TEXT]
               [--param KEY=VALUE] [--quiet] [--json] [--json-errors]
-              [--no-capture] [--mask-arg POSITION] [--substitute]
+              [--minimal] [--no-capture] [--mask-arg POSITION] [--substitute]
+              [--observe | --no-observe] [--observe-sha256 DIGEST]
               [--compress | --no-compress] [--compress-min-bytes N]
               [--context] [--context-file PATH] -- COMMAND...
 ```
@@ -203,10 +210,14 @@ The `--` separator is required. Ocura OSS options belong before it. Every token 
 | `--from BRANCH_POINT_ID` | branch point ID or unique prefix | none | Create a child from this verified source and run there; requires `--reason` |
 | `--reason TEXT` | string | none | Nonblank explanation stored on the new child pathway; requires `--from` |
 | `--param KEY=VALUE` | string pair | none | Override or add a label for this run; with `--from`, set the new child pathway's labels instead; repeatable |
-| `--quiet` | flag | false | Retain output without mirroring it to the terminal |
-| `--json` | flag | false | Emit one result as JSON; retain child output in logs without streaming |
+| `--quiet` | flag | false | Suppress terminal streaming without changing output retention |
+| `--json` | flag | false | Emit one result as JSON and suppress terminal streaming without changing log retention |
 | `--json-errors` | flag | false | Emit JSON results and structured errors with execution state and known IDs |
-| `--no-capture` | flag | false | Retain no stdout or stderr; the record states that output was not captured |
+| `--no-capture` | flag | false | Retain no stdout or stderr. Mapped values can still be recorded |
+| `--minimal` | flag | false | Mask all tokens and disable output logs and streaming on the unlabeled default pathway |
+| `--observe` | flag | false | Require a matching section and record its values even when output capture is off |
+| `--no-observe` | flag | default | Skip `ocura-oss.toml` entirely |
+| `--observe-sha256 DIGEST` | hex | none | Require `--observe` and check the mapping file against a reviewed digest |
 | `--compress`, `--no-compress` | flag | the project's [`compress` setting](#settings) | Store this run's captured logs as gzip after finalization when that saves at least 10%, or keep them raw |
 | `--compress-min-bytes N` | nonnegative integer | `1048576` | Minimum original log size to compress; implies `--compress` |
 | `--mask-arg POSITION` | integer | none | Record `<masked>` in place of the `COMMAND` token at this zero-based position; repeatable |
@@ -251,9 +262,15 @@ a variation before executing it.
 
 #### Execution
 
-The command runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. Environment keys and values are not serialized.
+The command runs with `shell=False` in the project root and inherits the invoking process environment. The recorder skips `ocura-oss.toml` unless you request `--observe`.
 
-Stdout and stderr are captured as separate files under `.ocura-oss/logs/`. Unless `--quiet` or `--json` is present, the same bytes are also streamed to the terminal as the command writes them. A command that buffers its own output when it is not writing to a terminal appears late: Python does this for `print()`, so run it as `python -u` or set `PYTHONUNBUFFERED=1`.
+`--minimal` records identifiers, timing, status and one masked placeholder per token. It turns off output streaming and recording. It rejects labels, child branches, other pathways, substitution, context and observations. It cannot limit what the program does with its arguments or environment.
+
+With `--observe`, review all [sources](state-and-verification.md#observed-values) first. A missing, empty or unmatched mapping stops the run before launch. Mapping requires [schema 4](state-and-verification.md#earlier-releases). The JSON result reports `observation_counts` with `recorded` and `unavailable`. Read `show RUN_ID --json` to access `run.observed`. A connected MCP client can retrieve those values.
+
+For automation, pass `--observe --observe-sha256 DIGEST` with the SHA-256 of the exact mapping file you reviewed, stored separately. A byte change, even a change of line endings, stops the request before parsing the file. Computing the digest automatically from the current checkout on every run defeats this check. The digest covers the mapping file alone. It does not cover the values, scripts or referenced files.
+
+By default, stdout and stderr are captured as separate files under `.ocura-oss/logs/` and streamed to the terminal. Any of `--quiet`, `--json`, `--json-errors` and `--minimal` suppresses streaming. For immediate output when Python buffers `print()`, run `python -u` or set `PYTHONUNBUFFERED=1`.
 
 Captured logs stay raw unless `--compress` or `--compress-min-bytes N` is given, or
 the project's [`compress` setting](#settings) is `on`; `--no-compress` keeps one
@@ -264,7 +281,7 @@ logs remain raw. No older runs are scanned. Compression errors emit storage
 warnings on stderr without changing the command's recorded outcome. See
 [log compression](autocompression.md) for costs and compatibility.
 
-With `--no-capture`, no log files are written. Output still streams to the terminal unless `--quiet` or `--json` is present, and is otherwise discarded.
+`--no-capture` skips the logs. Output still streams to the terminal unless you also suppress streaming.
 
 `--mask-arg POSITION` counts `COMMAND` tokens from zero, so position 0 is the executable. The command receives the real token; the attempt and run records store `<masked>` there and list the position. Masking does not alter output, so a command that prints the value still writes it to a captured log. A position outside `COMMAND` is rejected before anything runs.
 
@@ -275,16 +292,16 @@ With `--substitute`, each `{KEY}` in a `COMMAND` token is replaced by that param
 One run produces:
 
 - one run record containing timing, outcome, the pathway's and the run's declared parameters, command arguments, and log metadata
-- one stdout log and one stderr log, unless `--no-capture` is present
+- one stdout log and one stderr log, unless `--no-capture` or `--minimal` is present
 - one branchable terminal branch point
 
 The attempt is journaled under `.ocura-oss/attempts/` before the command launches, and that entry is removed once the run record and branch point are written.
 
-A passing command records `passed`. A nonzero return code records `failed`. A launch error records `launch_failed`. The first Ctrl+C stops the command and records `interrupted` with partial output retained. So does a request to stop the `run` process: `SIGTERM` or `SIGHUP` on Linux and macOS, Ctrl+Break on Windows. A second Ctrl+C exits immediately; so does a killed `run` process. Either leaves the attempt unfinished until [`recover`](#recover) closes it as `abandoned`. The operating system then ends the command on Windows and Linux; on macOS the command keeps running. See [when the recorder stops](state-and-verification.md#when-the-recorder-stops).
+A passing command records `passed`. A nonzero return code records `failed`. A launch error records `launch_failed`. The first Ctrl+C stops the command and records `interrupted`, retaining any captured output. A request to stop the `run` process does the same (`SIGTERM` or `SIGHUP` on Linux and macOS, Ctrl+Break on Windows). A second Ctrl+C or a killed `run` process leaves the attempt unfinished until [`recover`](#recover) closes it as `abandoned`. The operating system ends the command on Windows and Linux. On macOS the command keeps running. See [when the recorder stops](state-and-verification.md#when-the-recorder-stops).
 
 #### Text output
 
-The final text summary includes the run record, branch point, pathway, outcome, duration, log paths, and the return code or launch category when available. With `--no-capture`, it states `output: not captured` in place of the log paths. It does not repeat command arguments or parameter values; `pathways` lists a pathway's parameters and `compare` lists what each run recorded.
+The final text summary includes run, branch point and pathway IDs, outcome, duration, log paths, and the return code or launch category when available. Without logs it states `output: not captured`. With `--observe` it shows how many values were recorded and how many were unavailable. Use `show RUN_ID` to inspect details privately.
 
 The run summary prints each log's current file. The run record keeps the logical
 path, which never changes; compressed physical storage appends `.gz`. Use `logs ID`
@@ -302,7 +319,8 @@ The text summary includes a read command.
 | `duration_seconds` | number | Recorded elapsed command time |
 | `return_code` | integer or null | Child exit status when available |
 | `launch_error_category` | string or null | Error category or `interrupted` |
-| `output_capture` | string | `full`, or `none` when `--no-capture` was used |
+| `output_capture` | string | `full`, or `none` with `--no-capture` or `--minimal` |
+| `observation_counts` | object, optional | With `--observe`, counts of `recorded` and `unavailable` readings |
 | `stdout_log` | string or null | Project-relative recorded stdout log path; null without capture. A compressed log is not at this path, so open files through `log_files` |
 | `stderr_log` | string or null | Project-relative recorded stderr log path; null without capture. A compressed log is not at this path, so open files through `log_files` |
 | `log_files` | object | Each captured stream's current file: the recorded path, plus `.gz` when stored as gzip; empty without capture or when lookup fails |
@@ -312,7 +330,7 @@ If log-file lookup fails, `run` preserves the recorded result, IDs, and exit sta
 returns empty `log_files`, and reports a storage warning. Text output marks the
 current log files as unavailable; the recorded logical paths remain in JSON.
 
-Use returned IDs to continue the [automated workflow](automation.md). The [training example](https://github.com/Protention/ocura-oss/blob/examples/0.9/examples/autoregressive/README.md) provides an executable client on the separate `examples/0.9` branch.
+Use returned IDs to continue the [automated workflow](automation.md). The [training example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md) provides an executable client on the separate `examples/0.10` branch.
 
 #### Exit status
 
@@ -345,10 +363,16 @@ Record the revision, the platform, and the digest of a lock file with the run:
 ocura-oss run --context --context-file requirements.lock -- python train.py
 ```
 
-Keep a token out of the records and its output off disk. Position 3 is the value after `--token`:
+Keep the result without retaining command text or output on the default pathway.
 
 ```console
-ocura-oss run --no-capture --mask-arg 3 -- python upload.py --token <value>
+ocura-oss run --minimal -- python check.py
+```
+
+Keep the rest of the command, mask the value after `--sample` at position 3 and skip both logs and streaming.
+
+```console
+ocura-oss run --mask-arg 3 --no-capture --quiet -- python check.py --sample trial-a
 ```
 
 ## Stable archives
@@ -462,7 +486,7 @@ temporary disk headroom. See [log compression](autocompression.md).
 ## `runs` and `show`
 
 ```text
-ocura-oss runs [--pathway ID] [--outcome OUTCOME] [--tag TAG] [--after ID]
+ocura-oss runs [--pathway ID] [--outcome OUTCOME] [--tag TAG] [--observed KEY=VALUE]... [--after ID]
                [--limit N | --all] [--json] [--root PATH]
 ocura-oss show ID [--command] [--json] [--root PATH]
 ```
@@ -475,10 +499,47 @@ accepts the recorded outcomes listed under `run`. `--tag` selects the runs carry
 one [tag](#note-and-tag). `--after` resumes strictly after
 a branch point, normally the previous page's `next_after`.
 
+`--observed` keeps the runs whose [observed values](state-and-verification.md#observed-values)
+match. Repeat it to require several:
+
+| Filter | Keeps |
+| --- | --- |
+| `lr=1e-5..3e-4` | A number in the range. An end counts as a single value does, so a `float32` that reports `0.0003000000142492354` is inside. `lr=..3e-4` and `lr=1e-5..` leave one end open |
+| `lr=3e-4~5%` | A number within 5% of 3e-4 |
+| `dropout=0.1` | The same number to six significant digits, so a `float32` that reports `0.10000000149011612` matches |
+| `batch=32,64` | Any of these. Whole numbers match exactly, so `batch=32` does not match 33, but does match `32.0` |
+| `fast=true` | Text that is not a number, exactly as recorded |
+
+A value is compared as a number whenever its text is one, whatever its type.
+Leading zeros in `0012` keep it as text. Every requested value must be known
+and match. Two counts explain missing evidence across the full query, repeated
+on each page. A known mismatch or another filter excludes a run from both.
+
+- `unmapped` counts runs with no mapping for at least one requested key. These
+  may include older runs and runs recorded with `--no-observe`.
+- `unobserved` counts runs with all requested mappings but at least one missing
+  reading, such as a mapped option that the command omitted.
+
+**Check what a match means.** A search for `batch=8` can find one run where
+the parser returned 8 and another where the program set a variable to 8.
+Likewise, `feature=false` can match both a TOML boolean and the string
+`"false"`. The text listing flags these differences. JSON adds the following
+lists only when they have entries.
+
+- `mixed_sources` names filtered keys with different recorded mappings.
+- `mixed_types` names filtered keys with different recorded types, including
+  a mix of typed values and values with no type recorded.
+
+These lists cover **only the runs on this page**. Use `--all` without
+`--after` to check across all returned matches. Two pages can each have
+consistent readings but differ from one another. Inspect the records privately
+with `show ID --json` and keep distinct keys such as `requested_batch` and
+`applied_batch` when the readings serve different purposes.
+
 JSON contains `runs` (the run summaries used by `compare`, plus `branch_point_id` and
 the run's `tags`),
 `next_after` (the last returned branch point ID when more matches exist, otherwise
-null), `unfinished_attempts`, `newer_runs`, and
+null), `unfinished_attempts`, `newer_runs`, `unobserved`, `unmapped`, and
 `verification: {"scope": "records", "logs_checked": 0}`. `newer_runs` counts runs
 left out of the page because they [need a later version](state-and-verification.md#records-from-a-later-version)
 to read; the text view prints `runs not listed: N` when it is not zero.
@@ -677,11 +738,57 @@ ocura-oss branch --from branch-point-<id> --reason "increase batch" --param batc
 
 ## `compare`
 
-Compare one verified source run with the newest recorded run on each child pathway created from its branch point.
+Choose two finished runs by ID, or review the branches from a source. Both forms
+verify captured logs before reporting a result. Neither executes the commands.
 
 ```text
-ocura-oss compare [--from BRANCH_POINT_ID] [--root PATH] [--json]
+ocura-oss compare RUN_A RUN_B [--root PATH] [--command] [--json]
+ocura-oss compare [--from BRANCH_POINT_ID] [--root PATH] [--command] [--json]
 ```
+
+#### Two specific runs
+
+Use `ocura-oss runs` to find the IDs. Supply exactly two different run IDs or
+unique prefixes, in the order you want. These may be independent attempts,
+earlier retries, or runs on different branches. Combining run IDs with `--from`
+is an error. The command checks both records and their lineage, looks up their
+terminal branch points, and verifies the two runs' captured logs. As with
+`show`, the [index](state-and-verification.md#the-index) can locate branch
+points. The records themselves are always read. A missing or duplicate lookup
+triggers a scan. An unreadable or damaged branch point can block it. Use
+`--archive` for a stable read-only copy and `verify` for a whole-ledger check.
+
+With two IDs the JSON document has these fields. There is no branch selection
+or `state` field.
+
+| Field | Meaning |
+| --- | --- |
+| `left`, `right` | Run summaries in the requested order, each with the full ID, pathway ID, outcome, start time, duration and return code |
+| `relationship` | `same_pathway`, `right_from_left`, `left_from_right`, or `no_direct_branch`. A direct branch must name the other run's exact terminal point |
+| `parameters` | Lists of label names grouped by `changed`, `unchanged`, `left_only` and `right_only` |
+| `command` | `masked` and `changed`. When either side masked an argument, `changed` is null and tokens are withheld even with `--command`. Otherwise that flag adds `changes` with `left` and `right` token arrays |
+| `observed` | Lists of names grouped by `changed`, `unchanged`, `unknown`, `remapped`, `left_mismatch` and `right_mismatch`. A mismatch means a label disagrees with that run's observation. Null when neither run has a mapping |
+| `context` | `left_recorded`, `right_recorded`, `both_dirty` and two lists of fact names. When both runs recorded context, `changed` names differing facts present on both sides and `unknown` names facts present on only one side. File names are grouped as `files` in each list |
+| `output` | Verified stream comparisons as described below |
+
+A key in both `unchanged` and `remapped` has the same recorded value from
+different sources. The text view says `batch (same value, different source)`
+for a key named `batch`. Check both lists before treating readings as equivalent.
+
+This view leaves out label and observation values, file paths, branch reasons,
+notes and log contents. Names and IDs are still visible. Use `show RUN_ID --json`
+for values and `logs RUN_ID --stream stderr --tail 10` for a verified excerpt.
+
+#### Captured output
+
+Both forms compare the original bytes of `stdout` and `stderr`, including when
+one copy is compressed. Each stream has `before_bytes`, `after_bytes`, and
+`changed`. The first two are sizes in argument order, or source then child for
+a branch. A missing capture gives a null size and a null `changed` even when
+both runs opted out. A captured empty stream has size zero. Two captured
+streams match when both byte counts and SHA-256 digests agree. A missing or
+damaged log that should exist is an error. A difference tells you the bytes
+changed. Read the logs to decide what that means for your workload.
 
 #### Options
 
@@ -689,9 +796,10 @@ ocura-oss compare [--from BRANCH_POINT_ID] [--root PATH] [--json]
 | --- | --- | --- | --- |
 | `--from BRANCH_POINT_ID` | branch point ID or unique prefix | newest branched source, or newest terminal source when no branches exist | Explicit source for targeted verification |
 | `--root PATH` | path | current directory | Project root containing initialized state |
+| `--command` | flag | false | Also show the command arguments that differ |
 | `--json` | flag | false | Emit a structured comparison document |
 
-#### Source selection
+#### Branch selection
 
 With `--from`, comparison verifies the selected source and the child evidence used in the result.
 
@@ -707,13 +815,22 @@ Without `--from`, the complete state must pass verification before Ocura OSS sel
 
 For a child with multiple run records, comparison uses the newest run record by start time and identifier. It reports pathway parameter differences and, when child evidence exists, run-level declared parameter differences. The pathway delta compares the two pathways' effective parameters. The run delta compares the labels the source run and the child run recorded, which include each run's own declarations.
 
-Parameter deltas contain inherited, added, and changed values. Removed parameters are outside the comparison schema.
+Parameter deltas contain inherited, added, and changed values. When a label is
+present only on the source, `source_only` lists its name and value. A label
+declared on just the source run need never have been inherited by the branch.
 
-Comparison reads stored records and logs. It does not rerun commands.
+#### Command and context
 
-#### JSON output
+Labels are declarations, so comparison also reports what the runs recorded:
 
-The top-level document contains:
+- `command` says whether the two recorded commands differ. Arguments are shown only with `--command`, as a list of changed, added, and removed tokens. Masked tokens stay masked and cannot be compared, which the output states.
+- `not in the command` lists each label the child run added or changed whose value is not a whole word or number in its command: `4` is not in `--scale=-4` or `1e-4`. It is a hint, not a check that a label was applied: a program may read the value from a file or the environment, and a value that is present may belong to another option. Nothing is listed when the child run masked an argument.
+- `observed` lists how the [observed values](state-and-verification.md#observed-values) differ. A value that either run did not observe is `unknown`, never unchanged, and so is the same text where only one run has its type. Values are the same when their text and type are, so the string `"false"` and the boolean `false` in a file differ, and the types are shown. `label differs` lists each of the child run's labels that contradicts what was observed. A label is text, so `3e-4` agrees with the number `0.0003`, but only with a string of the same text. Such a label is not searched for in the command.
+- `context` lists the differences in [launch context](state-and-verification.md#optional-launch-context), or says which run recorded none. Two work trees with uncommitted changes are never reported as the same.
+
+#### Branch JSON output
+
+With no positional run IDs the top-level document contains these fields.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -723,7 +840,13 @@ The top-level document contains:
 | `source_run` | object | Reduced source run record summary |
 | `children` | array | One comparison for each child pathway |
 
-Each child contains its pathway ID, reason, source branch point, pathway parameter delta, source run, optional child run, optional run parameter delta, and `missing_evidence` flag.
+Each child contains its pathway ID, reason, source branch point, pathway parameter delta, source run, optional child run, optional run parameter delta, `command`, `context`, `observed`, `output`, and `missing_evidence` flag. `command`, `context`, `output`, and `observed` are null when the child has no run, and `observed` also when neither run had a mapping.
+
+`command` contains `changed`, `masked` (at least one argument was recorded masked), and `absent_parameters`, the labels listed as `not in the command`. With `--command` it adds `changes`, a list of objects with `source` and `child` token arrays; an option before a changed value is included with it.
+
+`context` contains `source_recorded`, `child_recorded`, `both_dirty`, and `changed`. `changed` maps keys such as `git.revision`, `git.dirty`, `platform.system`, and `file:requirements.lock` to `source` and `child` values, null where that run did not record the fact.
+
+`observed` contains `changed`, `unchanged`, and `unknown` values by parameter name (`changed` adds `source_type` and `child_type` where they differ), `remapped` (names read from a different source in each run), and `contradicted`, which maps a name to the child run's `label` and its `observed` value.
 
 A run summary contains `id`, `pathway_id`, `outcome`, `started_at`, `duration_seconds`, and `return_code`. `duration_seconds` is null for an `abandoned` run, and the text view prints `abandoned (duration unknown)`.
 
@@ -940,7 +1063,7 @@ Serve the ledger's read commands, `note`, and `tag` to an AI agent as Model Cont
 Protocol tools.
 
 ```text
-ocura-oss mcp [--archive] [--root PATH]
+ocura-oss mcp [--allow-run COMMAND]... [--archive] [--root PATH]
 ```
 
 An MCP client starts this command and talks to it on stdin and stdout; it runs
@@ -954,10 +1077,10 @@ Each tool runs the command of the same name and returns what it prints with `--j
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `runs` | `pathway`, `outcome`, `tag`, `after`, `limit` | The [`runs`](#runs-and-show) page |
+| `runs` | `pathway`, `outcome`, `tag`, `observed` (a list), `after`, `limit` | The [`runs`](#runs-and-show) page |
 | `show` | `run`, `command` | One run, as [`show`](#runs-and-show) |
 | `logs` | `run`, `stream`, `tail`, `search` | Text from one verified log |
-| `compare` | `from` | The [`compare`](#compare) result |
+| `compare` | `runs` (array of two run IDs) or `from` (branch point), `command` | The [`compare`](#compare) result for that selection |
 | `verify` | none | The [`verify`](#verify) report |
 | `attempts` | none | Unfinished runs, as [`attempts`](#attempts) |
 | `note` | `run`, `text` | The run's note after replacing its text, as [`note`](#note-and-tag) |
@@ -972,13 +1095,146 @@ A call that is refused, such as an unknown ID or a damaged record, returns the
 [structured error](#structured-errors) with `isError` set. A `verify` that finds
 problems returns its report without `isError`.
 
-Only `note` and `tag` change anything, and only a run's editable note; a server
-started with `--archive` refuses them. The server does not offer `run`, `branch`,
-`recover`, or `settings`; an agent with a shell records runs with `ocura-oss run`.
-The other tools are marked read-only for clients that ask before a change. It
-answers one request at a time, so a `verify` of a large ledger delays the requests
-behind it. It speaks protocol revision 2026-07-28 and the `initialize` handshake of
-2025-11-25 and earlier.
+Of these tools, only `note` and `tag` change anything, and only a run's editable note;
+a server started with `--archive` refuses them. The others are marked read-only for
+clients that ask before a change. The server does not offer `branch`, `recover`, or
+`settings`. It answers these requests one at a time, so a `verify` of a large ledger
+delays the ones behind it. It speaks protocol revision 2026-07-28 and the `initialize`
+handshake of 2025-11-25 and earlier.
+
+### Let a client record runs
+
+By default the server launches nothing. `--allow-run` names the start of a command
+the client may launch, and may be repeated:
+
+```json
+{"mcpServers": {"ocura-oss": {"command": "ocura-oss", "args": ["mcp", "--root", "/path/to/project", "--allow-run", "python train.py"]}}}
+```
+
+The client can then run `python train.py --lr 3e-4`, but not `python other.py`. The words
+must match exactly, and any arguments may follow them. Quote a word that contains
+spaces; a backslash is an ordinary character. On Windows, the command cannot be a
+`.bat` or `.cmd` file, because Windows can run its arguments as commands. Name the
+program it starts instead. The server adds three tools:
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `run` | `command` (array), `from`, `reason`, `pathway`, `param` (a list), `substitute`, `observe`, `context` | The [`run`](#run) result, or the run's IDs and `"state": "running"` after 10 seconds |
+| `wait` | `run`, `seconds` (0 to 50, default 50) | The same, for a run this server started |
+| `stop` | `run` | The result of the stopped run, recorded as `interrupted`, or `"state": "stopping"` if saving its output takes longer than 15 seconds |
+
+A command that fails is a result, so it does not set `isError`. Until a run finishes,
+`attempts` lists it, and `show` and `logs` cannot read it. Runs still going when the
+client disconnects are stopped and recorded as `interrupted`. These three tools neither
+wait for other requests nor hold them up, so a `stop` takes effect during a `wait`.
+
+The command runs in the project root, without a shell and with no input, as the user
+who started the server. `--allow-run` limits which command starts, not what it does:
+the client chooses the remaining arguments, and a client that can also edit
+`train.py` can run anything. Allowing only `python` permits any Python code.
+`--allow-run` conflicts with `--archive`.
+
+## `ext`
+
+Run a command that another installed Python package adds. This is experimental: the
+interface may change before 1.0.
+
+```text
+ocura-oss ext --list [--json]
+ocura-oss ext [--debug] NAME [ARGUMENT ...]
+```
+
+A package adds a command by registering a function in its `pyproject.toml`:
+
+```toml
+[project.entry-points."ocura_oss.commands.v1"]
+failures = "my_package:failures"
+```
+
+The function takes the arguments after the name and returns an exit status from 0 to
+255, or `None` for 0. This one prints the stderr of the failed runs you name, after
+checking each log against its record:
+
+```python
+import sys
+
+from ocura_oss import Store
+
+
+def failures(argv: list[str]) -> int:
+    store = Store(".")
+    for key in argv:
+        record = store.load_run(store.resolve_id(key, "run"))
+        if record.outcome.value == "failed":
+            print(record.id)
+            log = store.read_verified_log(record.id, stream="stderr")
+            sys.stdout.write(log.decode(errors="replace"))
+    return 0
+```
+
+With the package installed beside Ocura OSS, `ocura-oss ext failures RUN_A RUN_B` runs
+it. Everything after the name goes to the command, including `--help`.
+
+`--list` shows each command and the package and version that provide it, from package
+metadata alone. A name that two packages provide runs neither. A command that raises an
+exception exits 70 and prints the exception's type; `--debug` before the name prints the
+traceback, which can contain private values. An error from Ocura OSS itself, such as an
+unknown run ID, is reported as usual and exits 2, as does an unknown name.
+`--json-errors` covers those errors; what a command prints and how it reports its own
+failures are up to the command.
+
+A command is the package's own code. It runs with your permissions and can read the
+ledger, use the network, or start programs, so review a package before you install it.
+`ocura-oss mcp` does not offer these commands.
+
+### Record facts from outside the project
+
+A command can bring in what Ocura OSS does not read itself, such as the hardware a run
+used, a cluster job ID, or a dataset version. It has three places to put a fact:
+
+| Place | How a command writes it | What it is afterwards |
+| --- | --- | --- |
+| [Observed values](state-and-verification.md#observed-values) | Set an environment variable, map it with `env:NAME` in `ocura-oss.toml`, and call `ocura_oss.run(..., observe=True)` | Part of the run's record. `show` and `compare` display it, `runs --observed` finds it, and the optional index can hold it |
+| Parameter labels | Call `ocura_oss.run(..., parameters={...})` | Part of the run's record, shown by `show` and `compare` |
+| [Notes and tags](#note-and-tag) | Call `Store.annotate()` for a finished run | Editable commentary, which `runs --tag` finds |
+
+This command records a run together with the machine it ran on:
+
+```python
+import os
+import platform
+
+import ocura_oss
+
+
+def on_this_machine(argv: list[str]) -> int:
+    os.environ["HW_CPUS"] = str(os.cpu_count())
+    os.environ["HW_MACHINE"] = platform.machine()
+    result = ocura_oss.run(argv, observe=True, mirror=True)
+    print(result.record.id)
+    return 0 if result.record.outcome.value == "passed" else 1
+```
+
+The project's `ocura-oss.toml` says which of those values to record for which script:
+
+```toml
+["train.py"]
+cpus = "env:HW_CPUS"
+machine = "env:HW_MACHINE"
+```
+
+`ocura-oss ext on-this-machine python train.py` then records both with the run.
+`ocura-oss runs --observed machine=AMD64` lists the runs from such machines, and
+`compare` reports `observed: changed cpus, machine` for two runs from different ones. A
+GPU's name and memory can be recorded the same way, for example from `nvidia-smi`.
+
+Such a value is what the command reported, and the record names its source, such as
+`env:HW_CPUS`. It describes the machine, not what the run used: a job limited to 2 of 8
+processors still records 8.
+
+On the `examples/0.10` branch, the [research commands example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/ext_research/README.md) is an
+installable package with a `hardware` command like this one and a `table` command
+that writes recorded runs as Markdown or CSV.
 
 ## `demo`
 
@@ -1030,6 +1286,7 @@ The document contains the resolved `root`, an ordered `steps` array, and the com
 | 1 | `run` | Child failed or was interrupted and terminal evidence was recorded |
 | 2 | all | Invalid input, missing or invalid state, verification failure, or demo failure |
 | 3 | `run` | Child could not launch and launch-failed evidence was recorded |
+| 70 | `ext` | The other package's command broke; otherwise `ext` returns that command's status |
 
 Argument parsing errors also use status 2.
 

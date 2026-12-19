@@ -13,9 +13,10 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain
 from typing import BinaryIO
 
-from ocura_oss import logstorage, model, supervise
+from ocura_oss import logstorage, model, observe, supervise
 from ocura_oss.context import capture as capture_context
 from ocura_oss.errors import ExecutionState, classify_os_error, with_execution
 from ocura_oss.store import (
@@ -67,15 +68,23 @@ def run_command(
     substitute: bool = False,
     context: bool = False,
     context_files: Iterable[os.PathLike[str] | str] = (),
+    observe_values: bool = False,
+    observe_sha256: str | None = None,
+    minimal: bool = False,
     create_pathway: Callable[[], model.Pathway] | None = None,
+    started: Callable[[model.Attempt], None] | None = None,
     now: Callable[[], datetime.datetime] | None = None,
     monotonic: Callable[[], float] | None = None,
 ) -> RunExecution:
     """Run one command directly and persist its terminal evidence.
 
     The command runs with shell=False, cwd set to the project root, and the
-    caller's inherited environment. No environment keys or values are ever
-    serialized into records.
+    caller's inherited environment. No environment keys or values are
+    serialized into records, except variables the project maps in
+    ``ocura-oss.toml``, as :mod:`ocura_oss.observe` describes. Pass
+    ``observe_values=True`` to require a mapping and record its values.
+    By default the file is skipped. A minimal run masks all tokens and
+    disables capture and mirroring before the attempt is journaled.
 
     When ``mirror`` is true the command's stdout/stderr are echoed to the
     terminal. When ``capture`` is false no output is retained and the run
@@ -96,6 +105,8 @@ def run_command(
     ``context_files`` records the size and digest of each named file.
     ``create_pathway`` is called once these inputs are prepared, and the run is
     recorded on the pathway it returns; ``pathway_id`` then supplies the labels.
+    ``started`` is called with the attempt once its command is running, from where a
+    stop request is recorded.
 
     The attempt is journaled before the command launches. A Ctrl+C
     interruption stops the command and is recorded as an ``interrupted``
@@ -112,6 +123,12 @@ def run_command(
         _validate_compression_min_bytes(compression_min_bytes)
         if not isinstance(compress, bool):
             raise StoreError("compress must be a boolean", code="invalid_input")
+        if not isinstance(minimal, bool):
+            raise StoreError("minimal must be a boolean", code="invalid_input")
+        if not isinstance(observe_values, bool):
+            raise StoreError("observe must be a boolean", code="invalid_input")
+        if observe_sha256 is not None and not observe_values:
+            raise StoreError("a mapping digest requires --observe", code="invalid_input")
         if isinstance(argv, (str, bytes)):
             raise StoreError(
                 "command must be a sequence of argument tokens, not a string", code="invalid_input"
@@ -127,13 +144,45 @@ def run_command(
         declared = model.validate_parameters(declared_parameters)
         pathway = store.load_pathway(pathway_id)
         parameters = {**pathway.parameters, **declared}
+        if minimal:
+            if (
+                parameters
+                or create_pathway is not None
+                or pathway_id != store.load_ledger().default_pathway_id
+                or substitute
+                or context
+                or observe_values
+                or any(True for _ in context_files)
+            ):
+                raise StoreError(
+                    "minimal recording needs an unlabeled default pathway without a branch,"
+                    " substitution, context or observations",
+                    code="invalid_input",
+                )
+            # Still validate explicitly supplied positions, even in minimal mode.
+            masked_arguments = chain(masked_arguments, range(len(tokens)))
+            capture = mirror = False
         try:
             if substitute:
                 tokens, _used = model.substitute_parameters(tokens, parameters)
             recorded_command, masked = model.mask_command(tokens, masked_arguments)
         except model.ValidationError as exc:
             raise StoreError(str(exc), code="invalid_input") from exc
-        run_context = capture_context(store.root, environment=context, files=context_files)
+        reading = (
+            observe.capture(store, tokens, masked, expected_sha256=observe_sha256)
+            if observe_values
+            else None
+        )
+        if observe_values and reading is None:
+            raise StoreError(
+                "observation requested but no matching nonempty section in ocura-oss.toml",
+                code="invalid_input",
+            )
+        run_context = (
+            None
+            if minimal
+            else capture_context(store.root, environment=context, files=context_files)
+        )
         if create_pathway is not None:
             pathway = create_pathway()
             ids["pathway_id"] = pathway.id
@@ -159,22 +208,33 @@ def run_command(
             output_capture=output_capture,
             masked_arguments=masked,
             context=run_context,
+            observed=reading.observed if reading else None,
         )
         ids = {"run_id": run_id, "branch_point_id": branch_point_id, "pathway_id": pathway.id}
         storage_warnings: tuple[str, ...] = ()
-        with store._recording(attempt), contextlib.ExitStack() as logs:
+        with (
+            store._recording(attempt),
+            supervise.stops_held() as stopped,
+            observe.reporting(reading) as launch,
+            contextlib.ExitStack() as logs,
+        ):
             stdout_handle: BinaryIO | None = None
             stderr_handle: BinaryIO | None = None
             if capture:
                 try:
-                    stdout_handle = logs.enter_context(open(stdout_path, "wb"))
-                    stderr_handle = logs.enter_context(open(stderr_path, "wb"))
+                    stdout_handle = logs.enter_context(
+                        open(stdout_path, "xb", opener=logstorage.private_opener)
+                    )
+                    stderr_handle = logs.enter_context(
+                        open(stderr_path, "xb", opener=logstorage.private_opener)
+                    )
                 except OSError as exc:
-                    # Nothing was launched, so there is no attempt to leave behind.
+                    # Only the first open could have succeeded. Never remove
+                    # another file that prevented either exclusive create.
                     logs.close()
-                    for path in (stdout_path, stderr_path):
+                    if stdout_handle is not None:
                         with contextlib.suppress(OSError):
-                            path.unlink(missing_ok=True)
+                            stdout_path.unlink(missing_ok=True)
                     store._remove_attempt(attempt.id)
                     detail = exc.strerror or exc.__class__.__name__
                     raise StoreError(
@@ -184,7 +244,14 @@ def run_command(
             started_counter = counter()
             execution = "unknown"
             return_code, launch_category, interrupted = _execute(
-                tokens, store, stdout_handle, stderr_handle, mirror
+                tokens,
+                store,
+                stdout_handle,
+                stderr_handle,
+                mirror,
+                launch,
+                None if started is None else lambda: started(attempt),
+                stopped,
             )
             logs.close()
             duration = max(counter() - started_counter, 0.0)
@@ -223,6 +290,7 @@ def run_command(
                 output_capture=output_capture,
                 masked_arguments=masked,
                 context=run_context,
+                observed=launch.observed(),
             )
             store._save_run(record)
             branch_point = model.BranchPoint(
@@ -265,10 +333,14 @@ def _execute(
     stdout_handle: BinaryIO | None,
     stderr_handle: BinaryIO | None,
     mirror: bool,
+    launch: observe.Launch | None = None,
+    started: Callable[[], None] | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> tuple[int | None, str | None, bool]:
     """Launch the process, drain its output, and normalize how it ended.
 
-    A missing log handle means that stream is not retained. Returns
+    A missing log handle means that stream is not retained. *stopped* says whether a
+    stop request was held back during the launch, and holds back no more. Returns
     ``(return_code, launch_category, interrupted)``.
     """
     echo_out = getattr(sys.stdout, "buffer", None) if mirror else None
@@ -282,12 +354,15 @@ def _execute(
         process = tether.launch(
             list(tokens),
             cwd=str(store.root),
+            env=launch.environment if launch else None,
             stdout=subprocess.PIPE if mirror else (stdout_handle or subprocess.DEVNULL),
             stderr=subprocess.PIPE if mirror else (stderr_handle or subprocess.DEVNULL),
             shell=False,
         )
     except (OSError, ValueError) as exc:
-        return None, categorize_launch_error(exc), False
+        return None, categorize_launch_error(exc), stopped()
+    if launch is not None:
+        launch.process = process.pid
 
     interrupted = False
     finished = False
@@ -309,11 +384,14 @@ def _execute(
             thread.start()
 
     try:
+        if stopped():
+            raise KeyboardInterrupt
+        if started is not None:
+            started()
         return_code = _wait_for(process)
         finished = True
     except KeyboardInterrupt:
-        # Stop requests can arrive between wait calls or inside the timeout
-        # handler, not only while wait() itself is running.
+        # Stop requests can arrive between polls, not only during a sleep.
         interrupted = True
         finished = False
         _stop_process(process)
@@ -332,16 +410,18 @@ def _execute(
 
 
 def _wait_for(process: subprocess.Popen) -> int:
-    """Poll until the process exits, in short waits so a stop request is noticed.
+    """Poll until the process exits, in short sleeps so a stop request is noticed.
 
-    This loop keeps its own frame because Python 3.11 and 3.12 can miss a handler in
-    the same function when an interrupt lands on the jump back to the loop's start.
+    A timed ``Popen.wait`` is avoided: on Windows before Python 3.11.9 and 3.12.3, an
+    interrupt that lands in one waits for the command without limit. This loop keeps
+    its own frame because Python 3.11 and 3.12 can miss a handler in the same function
+    when an interrupt lands on the jump back to the loop's start.
     """
-    while True:
-        try:
-            return process.wait(timeout=0.05)
-        except subprocess.TimeoutExpired:
-            continue
+    pause = 0.0005
+    while (code := process.poll()) is None:
+        time.sleep(pause)
+        pause = min(pause * 2, 0.05)
+    return code
 
 
 def _stop_process(process: subprocess.Popen) -> None:

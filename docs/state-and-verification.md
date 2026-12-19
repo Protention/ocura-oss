@@ -1,6 +1,6 @@
 # State and verification
 
-Version 0.9.0.
+Version 0.10.0.
 
 Ocura OSS stores records and command output under `.ocura-oss/` in one project directory. It does not use a service or a global project index.
 
@@ -14,6 +14,7 @@ before 0.8.
 
 ```text
 .ocura-oss/
+  .gitignore
   ledger.json
   settings.json
   index.sqlite
@@ -37,6 +38,20 @@ before 0.8.
     <run-id>.stdout.log.gz
     <run-id>.stderr.log.gz
 ```
+
+New ledgers contain a `.gitignore` with the pattern `*`. This keeps an ordinary
+`git add .` from staging records, logs, and the ignore file itself. It leaves the
+project's ignore rules and existing ledgers alone. For an older ledger, add
+`.ocura-oss/` to your project's ignore rules. Review anything already tracked by
+Git or included in backups. The ignore file is outside verification and the manifest.
+
+Keep the ledger in a private project directory. On POSIX Ocura OSS
+requests `0700` for new state directories and `0600` for new records, logs
+and the optional SQLite index. If an existing index permits group or other
+access, observed-value lookups scan records instead of adding values to that
+index. This preserves existing permissions and leaves earlier copies in place.
+On Windows, check directory and inherited file permissions, especially on
+older Python patch releases. See [access and retention](../SECURITY.md#check-access-and-retention).
 
 `attempts/` holds one entry for each run that has started and is not yet finalized. It is empty when nothing is running and nothing was abandoned.
 
@@ -77,24 +92,31 @@ Version 0.8 ignores the `notes/` directory.
 
 ### The index
 
-`index.sqlite` appears with the first `runs` or `show` after a run finishes. It is a
-cache, not part of the ledger: verification and the manifest ignore it, and deleting
-it loses nothing.
+`index.sqlite` can appear with the first `runs` or `show` after a run finishes.
+`compare RUN_A RUN_B` can reuse an existing index. Verification and the
+manifest ignore this disposable cache.
 
-It records where each branch point falls in finish order, so `runs` and `show` open
-only the records they return instead of every one. For example, `runs --limit 20` on
-a ledger of 20,000 runs reads about 20 branch point records where a scan reads 20,000.
-Every run those commands return is still read from its JSON record and checked, so a
-wrong index cannot change what a run says.
+It records where each branch point falls in finish order, and each run's
+[observed values](#observed-values), so `runs` and `show` open only the records they
+return instead of every one. For example, `runs --limit 20` on a ledger of 20,000 runs
+reads about 20 branch point records where a scan reads 20,000, and `runs --observed`
+compares the values in the index instead of opening every run record. Every run those
+commands return is still read from its JSON record and checked, so a wrong index cannot
+change what a run says. A run whose record does not match a filter it was chosen by
+drops the index, and the command scans instead. Two-run comparisons use the
+index to locate terminal points, then check both points, records, lineage and
+captured logs. If the lookup misses a run, returns duplicates or disagrees
+with a selected record, the command scans the branch points.
 
 Each row is tied to its record file's size and modification time. A record that is
-new or changed is read again the next time `runs` or `show` is used; `run` itself
+new or changed is read again the next time its index table is used. `run` itself
 never touches the index. An index that is damaged, locked by another process, or
 written by a later version is not used, and the command scans the records as it does
 in a small ledger. The same happens under `--archive`, on a read-only project, and
 when Python was built without SQLite.
 
-`ocura-oss settings index=off` stops a project from keeping or using one. The file's
+`ocura-oss settings index=off` stops index creation and use. An existing
+index can still contain observed values after this change. The file's
 layout can change between releases, so read the ledger through the commands or the
 Python API. Keep the file out of version control and out of copies you sign or
 compare; earlier releases ignore it.
@@ -146,12 +168,12 @@ A run recorded without capture has an empty `streams`. An unfinished attempt nam
 From schema 4 on, a record changes in one of three ways:
 
 - **An optional field is added.** A reader ignores payload fields it does not recognize, so the record stays readable by earlier releases. The field must be safe to ignore. A new stream is such a field: `verify` checks any entry under `streams` that has `bytes` and `sha256`, and counts its file as the record's own.
-- **The record lists what it needs.** A record that an earlier release would reject or misread carries a `requires` array in its payload naming each capability a reader must have. That includes a value outside the documented set, such as a new outcome or branch point kind. No record written by this release has one.
+- **The record lists what it needs.** A record that an earlier release would reject or misread carries a `requires` array in its payload naming each capability a reader must have. Unfinished attempts with mappings require [`observed-recovery`](#earlier-releases).
 - **The schema version increases.** This is for a change that neither of the first two can express, such as a removed or renamed field. A record with a later schema is reported as newer, not damaged, whatever its envelope holds; a later schema that computes the checksum differently names a different algorithm.
 
 A new kind of fact goes in its own record kind and directory, as notes do; earlier releases do not look inside directories they do not know. Every file a record refers to is named under `streams` in its payload.
 
-The repository keeps a small ledger in the 0.8.0 layout as a test fixture. Every later release that reads schema 3 must verify it unchanged.
+The repository keeps small ledgers in the 0.8.0 and 0.9.0 layouts as test fixtures. Every later release that reads schema 3 or 4 must read the matching one unchanged.
 
 This describes how the format changes. It is not a commitment that schema 4 is final: the 0.x status in the [overview](index.md#project-status) still applies.
 
@@ -204,7 +226,9 @@ The next `run`, `branch`, or `recover` then rewrites each schema 3 record in sch
 | Has not been upgraded, whichever version recorded into it | Works as before |
 | Has been upgraded, or an upgrade has started | Every command stops with `unsupported schema version 4`, or `verify` reports the converted records as unsupported |
 
-A record that needs schema 4 cannot be written into a schema 3 ledger. No feature in this release needs one; a later feature that does will ask for the upgrade first.
+[Project observations](#earlier-releases) require schema 4. On a shared
+schema 3 ledger, omit `--observe` to record ordinary runs. An observation
+request by itself never upgrades the ledger.
 
 ### Compressed-storage extension
 
@@ -274,7 +298,7 @@ The operating system releases the lock when the recording process exits for any 
 | The run record | `completed` | The missing branch point, carrying the run record's recorded outcome |
 | The run record and branch point | `cleared` | Nothing new; the leftover attempt record is removed |
 
-An `abandoned` run record states what is known and nothing else. It keeps the start time, recorded command, and declared parameters, and has no finish time, duration, return code, or launch category. Whatever output had been captured is retained: recovery measures each log as it finds it and records that size and digest, so the logs verify from then on. An abandoned run record's branch point is branchable, like any other.
+An `abandoned` run record states what is known and nothing else. It keeps the start time, recorded command, declared parameters, and [observed values](#observed-values), and has no finish time, duration, return code, or launch category. Whatever output had been captured is retained: recovery measures each log as it finds it and records that size and digest, so the logs verify from then on. An abandoned run record's branch point is branchable, like any other.
 
 Running attempts are never touched by recovery. Recovery needs each abandoned attempt's lock to itself, and waits about a quarter of a second for a reader that is checking the same attempt. If a reader holds on longer than that, recovery leaves that attempt for the next call; verification keeps reporting it as abandoned in the meantime.
 
@@ -288,13 +312,13 @@ With streamed CLI output, an inherited output stream left open by a child can ke
 
 `ocura-oss run` treats a request to stop it as it treats the first Ctrl+C: it stops the command, records the run as `interrupted`, and exits with status 1. The requests are `SIGTERM` and `SIGHUP` on Linux and macOS, and Ctrl+Break on Windows. A signal the caller already ignores stays ignored, so a run started under `nohup` survives its terminal. On Windows, stopping the command also ends the processes it started; on Linux and macOS only the command itself is signaled.
 
-The Python `run()` function installs no signal handlers. It records an interruption when `KeyboardInterrupt` is raised in the calling thread, so a program that wants the same behavior can set `signal.default_int_handler` for those signals.
+The Python `run()` function installs no lasting signal handlers: it holds back a `KeyboardInterrupt` only while the command is being launched. It records an interruption when `KeyboardInterrupt` is raised in the calling thread, so a program that wants the same behavior can set `signal.default_int_handler` for those signals.
 
 A recorder that is killed outright records nothing, and its attempt becomes `abandoned`. What happens to the command depends on the operating system:
 
 | System | The command when its recorder is killed |
 | --- | --- |
-| Windows | The operating system ends it, together with the processes it started |
+| Windows | The operating system ends it, together with the processes it started. If the kill lands while the command is being created, a paused process that has run nothing can remain |
 | Linux | The kernel kills it; processes it started keep running |
 | macOS | It keeps running |
 
@@ -386,7 +410,7 @@ See the [Python API](python-api.md#storeread_verified_log) for usage and errors.
 
 Run records retain command arguments, outcomes, timing, return codes, declared parameters, log paths, byte counts, and log digests. Logs retain command output. Pathways retain branch reasons and effective declared parameters. An unfinished attempt retains the same command arguments and declared parameters as the run record it becomes.
 
-Environment values are inherited by the child process but are not serialized. Dependency versions, workspace contents, process memory, network activity, and external-system state are not recorded. The source revision is recorded only when [launch context](#optional-launch-context) is requested.
+Environment values are inherited by the child process but are not serialized, except variables mapped as [observed values](#observed-values). Dependency versions, workspace contents, process memory, network activity, and external-system state are not recorded. The source revision is recorded only when [launch context](#optional-launch-context) is requested.
 
 ### Optional launch context
 
@@ -407,22 +431,119 @@ Context is a description, not a guarantee:
 
 The `context` field is absent from a record written without these options.
 
+### Observed values
+
+The recorder skips `ocura-oss.toml` in the project root unless the caller selects `--observe` or `observe=True`. Review each source first. Each section names a script, and each entry maps a parameter name to a source:
+
+```toml
+["train.py"]
+batch = "arg:--batch,-b"
+fast = "flag:--fast"
+lr = "file:config.toml:train.lr"
+seed = "env:SEED"
+dropout = "var:settings.DROPOUT"
+epochs = "argparse:epochs"
+```
+
+| Source | Records | When it is not there |
+| --- | --- | --- |
+| `arg:--NAME` | The option's value in the command, as `--NAME VALUE` or `--NAME=VALUE`. Several spellings are separated by commas, and the last one given wins | Not observed |
+| `flag:--NAME` | `true` when the command has the option | Not observed. It is not recorded as false, because another spelling may have set it |
+| `file:PATH:KEY` | The value at a dotted key in a `.toml` or `.json` file inside the project root | The run stops before launch |
+| `env:NAME` | The variable the command inherits | Not observed |
+| `var:NAME` or `var:MODULE:NAME` | The last value of a module variable in a Python program: in the script itself, or in a module it imported. Dots reach into it, as in `var:config.train.lr` | Not observed |
+| `argparse:NAME` | What `argparse` returned in a Python program, wherever the program keeps it. Use the attribute's name, such as `batch_size` | Not observed |
+
+Ocura OSS reads the project; the project does not depend on Ocura OSS. A script imports nothing, and runs the same without it. The command and its files are the same with and without the mapping.
+
+- A section with one word applies when the command runs it: the program itself, or the script or module that Python runs. `train.py` covers `python -u src/train.py`, and `pkg.train` covers `python -m pkg.train`. A script that is another program's input, as in `python -m py_compile train.py`, is not covered.
+- A section with several words names a script with those words, or else a launcher and then, in order, tokens after it: `["torchrun train.py"]` covers `torchrun --nproc 4 train.py`. An explicit request with no matching nonempty section stops before launch. Nothing inside a shell string, such as `bash -c "python train.py"`, is found.
+- A value is stored as text in the record's `observed` object, apart from `declared_parameters`, with its `source`. Its `type` is the Python type a file or program gives it, and null for an argument or variable of the environment, whose type only the command decides. One that could not be observed has a null `value` and a `reason`, and no label is used in its place.
+- Numbers, strings, booleans, nulls, dates, and lists of those other than dates are recorded, up to 64 KiB. A table is not, because it can hold values that nobody named: map one of its keys.
+- A mapping that cannot be understood, or a file outside the project root, stops the run before launch. Links are followed before that is checked. YAML is not read, because the standard library has no reader for it.
+
+The `run` summary reports counts. `show` and branch comparisons can display
+values. A two-ID comparison summarizes names. `runs --observed` finds runs by
+[a value or range](cli.md#runs-and-show) and the optional SQLite index can
+contain the values. A connected MCP client may retrieve them. Archive mode
+prevents changes while still permitting reads.
+
+With `--observe`, use `--observe-sha256 DIGEST` to reject changes to the exact
+mapping file bytes before parsing them. Keep the reviewed digest outside the
+project. This leaves the actual inputs free to change.
+
+The recorder checks the mapping keys and source names, including option aliases,
+before copying the environment or reading mapped files. A name such as `API_TOKEN`
+or `DATABASE_URL` stops recording. For a false alarm, `!` after the source kind
+overrides that name check. Review any such exception before using `--observe`.
+A harmless-looking name can still point to a credential.
+
+When you mask an argument, the recorder also withholds readings that appear
+to repeat it, including copies in mapped files and environment variables. It
+checks for the token, the value in `--name=value`, and numeric equivalents
+such as `0012` and `12.0`. This can hide unrelated values. Transformed or
+encoded copies can escape the check. Python before 3.10 reports nothing when
+an argument is masked.
+
+#### What each source shows
+
+`arg:`, `flag:`, `file:`, and `env:` record what the command was given, frozen when it launches: a command with `env:`, `var:`, or `argparse:` entries is launched with the same copy of the environment that was read. Nothing is observed from an environment that cannot be copied exactly, such as one that repeats a name, and the command inherits it as usual. A program can still ignore or replace a value. `var:` and `argparse:` record what a Python program held.
+
+Options are read from the tokens after the script and before any `--`. Only the command's own parser knows what they mean, so a value is not observed when another token might set it: a shorter form (`--bat`), another spelling (`-batch`, `--batch_size` for `--batch-size`), a joined short option (`-b8`, `-vb8`, `-b=8`), `--no-NAME`, or an argument file (`@NAME`). Map such an option too if it is a separate one. Three things cannot be recognized: an alias that is not in the mapping, an option that takes several values, and an option that the parser reads as the value of the one before it. `argparse:` has none of these limits.
+
+A Python program reports its own values as it exits, which has these limits:
+
+- `var:` gives the last value, not each value it had. A variable inside a function cannot be read; `argparse:` can, because it keeps what was returned.
+- Reading an attribute is what Python does for `config.train.lr`, so a property or `__getattr__` runs. A dictionary or module is looked into directly.
+- Nothing is observed after `os._exit`, a crash, or a forced stop, and when Python ignores the reader: with `-I`, `-E`, or `-S`, those options in the first line of a script that `py` runs, or an embedded Python with a `._pth` file. The reader is not added where this can be seen beforehand, so a worker cannot load it instead.
+- Python must be given the script, as in `python train.py`. A section that names a launcher, or a script run by its own `#!` line as `./train.py`, reports nothing this way.
+- Only the process that was launched reports, never its workers. `py` in an activated virtual environment starts Python two processes away and is not observed; use `python`.
+- `argparse:` is not observed when two calls returned different values, in one thread or several, or when the parser rejected the command. A library that changes the values after `argparse` returns them, such as one that merges a configuration file, is not followed.
+
+For these two sources only, Ocura OSS adds a temporary directory to `PYTHONPATH` so that Python loads a small reader as it starts. The reader restores `PYTHONPATH` and `sys.path`, runs the project's own `sitecustomize` if it has one, and imports no module that the project could replace, all before the script starts. With `argparse:` it wraps the parsing methods of `ArgumentParser` once the program imports it. The directory is removed when the run ends; one whose recorder is killed stays in the system's temporary directory.
+
+#### Earlier releases
+
+Only unfinished attempts with mappings carry `requires: ["observed-recovery"]`.
+Ocura OSS 0.9.0 can read a completed run and ignore its optional `observed` field.
+While a marked attempt is unfinished, 0.9.0's `attempts` and `recover` stop with an
+error that names it and do nothing else, so other abandoned attempts wait as well. Its
+`verify` and `runs` still work. The journal is left for a version that understands the
+mappings: run `recover` with 0.10 or later.
+Recovery preserves launch values already written to the journal. A Python value
+reported only at exit may be unavailable if the recorder stopped before saving
+the run. Earlier development builds wrote some unmarked mapped attempts. Use a
+capable reader for those too.
+
+Ocura OSS 0.8.0 ignores `requires` in its own schema 3 format. On a
+[shared schema 3 ledger](#ledgers-written-by-08) an explicit observation request with a matching
+nonempty section therefore stops before reading its mapped values, creating a
+child pathway or launching. Pass `--no-observe` to keep working without mappings.
+Ordinary runs skip the mapping file. Enabling mappings never
+requests an upgrade. Upgrade only after everyone using the ledger has moved off 0.8.
+
 ### Keeping sensitive values out of records
 
-Two options limit what a run stores. Both are stated in the record, so a reader can tell an omission from an absence:
+Use `run --minimal` on the unlabeled default pathway when a result and its
+timing are enough. IDs, outcome, timestamps and the number of command tokens
+are still recorded. The command sees the original arguments. Minimal mode
+suppresses streaming and rejects labels, child branches, substitution, launch
+context and observations. It leaves existing history and later notes alone.
 
 | Option | Effect | Recorded as |
 | --- | --- | --- |
+| `run --minimal`, or `minimal=True` | Mask every token and skip output logs and streaming | All positions in `masked_arguments`, `output_capture` is `none` |
 | `run --no-capture`, or `capture=False` | No stdout or stderr is written to disk | `output_capture` is `none`, and the six log fields are null |
+| `run --no-observe`, or `observe=False` | By default the mapping file is skipped. No mapped values or Python reader are used | `observed` is absent, just as when no mapping applied |
 | `run --mask-arg POSITION`, or `masked_arguments=[...]` | The command token at that zero-based position is stored as `<masked>` in the attempt and the run record; the command still receives the real value | `masked_arguments` lists the masked positions |
 
 `output_capture` is `full` for an ordinary run. A command token that happens to equal `<masked>` is not listed in `masked_arguments`, so it is not mistaken for a masked one.
 
-These options are explicit, and nothing is detected automatically:
+The recording options cannot detect all sensitive values.
 
-- Masking covers command tokens in records. It does not alter output: a command that prints a masked value still writes it to a captured log. Combine it with `--no-capture` when that matters.
+- Masking covers command tokens in records. It does not alter output: a command that prints a masked value still writes it to a captured log. Use `--no-capture --quiet` to skip both logs and terminal streaming.
 - Declared parameters and branch reasons are stored as given. Keep secrets out of them. That includes any parameter passed to the command with `--substitute`: its value is recorded as a label even when its command token is masked.
-- A masked value remains visible to the operating system as an argument of the running process.
+- Another unmasked argument, an input file, notes or tags can still contain the value. A masked argument remains visible to the shell, operating system and running process. Commands can write their own files or send data elsewhere.
 
 ## Execution boundary
 

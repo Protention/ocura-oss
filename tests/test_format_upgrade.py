@@ -88,6 +88,36 @@ class OlderLedgerTests(unittest.TestCase):
         self.assertNotIn("streams", stored["payload"])
         self.assertTrue(ocura_oss.verify(self.root, against=retained).ok)
 
+    def test_schema_three_refuses_mappings_before_reading_values_or_creating_a_child(self):
+        (self.root / "train.py").write_text("print('training')", "utf-8")
+        (self.root / "ocura-oss.toml").write_text(
+            '["train.py"]\nbatch = "arg:--batch"\nseed = "env:SEED"', "utf-8"
+        )
+        command = [sys.executable, "train.py", "--batch", "8"]
+        point = self.store.list_branch_points()[0].id
+        before = self.files()
+        with (
+            mock.patch("ocura_oss.observe.environment", side_effect=AssertionError("read env")),
+            mock.patch("ocura_oss.runner._execute", side_effect=AssertionError("launched")),
+            self.assertRaisesRegex(StoreError, "--no-observe") as raised,
+        ):
+            ocura_oss.run(
+                command, root=self.root, source_branch_point_id=point, reason="vary", observe=True
+            )
+        self.assertEqual(raised.exception.execution, "not_started")
+        self.assertEqual(self.files(), before)
+
+        skipped = ocura_oss.run(command, observe=False, root=self.root)
+        self.assertIsNone(skipped.record.observed)
+        ocura_oss.run([sys.executable, "-c", "pass"], root=self.root)
+        self.assertEqual(self.formats(), {3})
+
+        self.store.set_setting("upgrade", "overwrite")
+        recorded = ocura_oss.run(command, root=self.root, observe=True)
+        self.assertEqual(recorded.record.observed["batch"].value, "8")
+        self.assertEqual(self.formats(), {4})
+        self.assertTrue(self.store.verify_state().ok)
+
     def test_overwrite_converts_every_record_and_keeps_what_it_says(self):
         logs, loaded = self.files("logs"), self.loaded()
         self.assertIsNone(self.store.upgrade_if_enabled())

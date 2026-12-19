@@ -29,4 +29,39 @@ ocura-oss compare --from "$branch_point" --json > variation-compare.json
 python -c "import json; result=json.load(open('variation-compare.json')); assert result['state']=='ready' and len(result['children'])==2, result"
 ocura-oss verify --against retained.manifest
 ocura-oss demo --root "$work/ocura-oss-demo"
+ocura-oss compare --root "$work/ocura-oss-demo"
+
+# Two ordinary attempts. Keep the failure ID even with pipefail enabled.
+mkdir "$work/check"
+cd "$work/check"
+ocura-oss init
+run_id() { python -c 'import json, sys; print(json.load(sys.stdin)["run_id"])'; }
+printf '%s\n' '[1,2,]' > settings.json
+failed=$(ocura-oss run --json --context-file settings.json -- python -m json.tool settings.json | run_id) || test "$?" = 1
+printf '%s\n' '[1,2]' > settings.json
+fixed=$(ocura-oss run --json --context-file settings.json -- python -m json.tool settings.json | run_id)
+ocura-oss compare "$failed" "$fixed"
+ocura-oss logs "$failed" --stream stderr --tail 3 | grep 'line 1 column'
+ocura-oss compare "$failed" "$fixed" --json > pair.json
+python - "$failed" "$fixed" <<'PY'
+import json
+import sys
+
+pair = json.load(open("pair.json"))
+assert [pair[side]["id"] for side in ("left", "right")] == sys.argv[1:]
+assert [pair[side]["return_code"] for side in ("left", "right")] == [1, 0]
+assert pair["command"]["changed"] is False
+assert pair["context"]["changed"] == ["files"]
+assert pair["output"]["stderr"]["changed"] is True
+PY
+minimal=$(ocura-oss run --minimal --json -- python -c "print(42)" | run_id)
+ocura-oss show "$minimal" --json --command > minimal.json
+python - <<'PY'
+import json
+
+run = json.load(open("minimal.json"))["run"]
+assert run["command"] == ["<masked>"] * 3
+assert run["outcome"] == "passed" and run["output_capture"] == "none"
+PY
+ocura-oss verify
 echo "quickstart passed in $work"

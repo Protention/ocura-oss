@@ -1,0 +1,17 @@
+{
+  "schema_version": 4,
+  "kind": "branch_point",
+  "payload": {
+    "id": "branch-point-b2ea1e53928e4374b5a8877efceed647",
+    "pathway_id": "pathway-e1a69943528d4d489d012c5620459eb0",
+    "run_id": "run-c52f8e8ba6214f079836ab829b943f51",
+    "created_at": "2026-12-12T19:53:39.446589+00:00",
+    "kind": "terminal",
+    "outcome": "passed",
+    "branchable": true
+  },
+  "checksum": {
+    "algorithm": "sha256",
+    "value": "0bef7e6da2658ca6d4fa7e8f1d1ea494a26d78362b685cf860063eb8cce10889"
+  }
+}

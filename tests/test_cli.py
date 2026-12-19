@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import os
 import sys
@@ -350,7 +351,11 @@ class CliTests(unittest.TestCase):
         payload = json.loads(compare_json)
         self.assertEqual(payload["state"], "ready")
         self.assertIn("run_parameters", compare_json)
-        self.assertNotIn("command", compare_json)
+        self.assertNotIn("print('child')", compare_json + compare_text)
+        for flags in ((), ("--json",)):
+            code, shown, _ = self._run("compare", "--root", str(self.root), "--command", *flags)
+            self.assertEqual(code, 0)
+            self.assertIn("print('child')", shown)
 
         code, automatic_ready, _ = self._run("compare", "--root", str(self.root))
         self.assertEqual(code, 0)
@@ -506,6 +511,28 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertIn("outcome: passed", text)
+
+    def test_options_can_stand_between_the_other_arguments(self):
+        for command, words in (
+            ("note", ["ID", "- a note"]),
+            ("tag", ["ID", "a", "b"]),
+            ("compare", ["A", "B"]),
+            ("settings", ["index=off", "compress=on"]),
+        ):
+            given = cli._build_parser().parse_args([command, "--root", "x", "--json", *words])
+            for root in (["--root", "x"], ["--root=x"], ["--roo", "x"]):
+                for first, second in itertools.product(range(len(words) + 1), repeat=2):
+                    tokens = [[word] for word in words] + [[]]
+                    tokens[first] = root + tokens[first]
+                    tokens[second] = ["--json", *tokens[second]]
+                    argv = [command, *itertools.chain(*tokens)]
+                    with self.subTest(argv=argv):
+                        self.assertEqual(cli._build_parser().parse_args(argv), given)
+        args = cli._build_parser().parse_args(["note", "ID", "--json", "--", "--clear"])
+        self.assertEqual((args.run, args.text, args.clear), ("ID", "--clear", False))
+        with captured_output() as (_, stderr), self.assertRaises(SystemExit):
+            cli._build_parser().parse_args(["note", "ID", "text", "--root"])
+        self.assertIn("--root: expected one argument", stderr.getvalue())
 
     def test_relative_root_resolves_against_working_directory(self):
         with contextlib.chdir(str(self.parent)):
