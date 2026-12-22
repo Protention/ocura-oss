@@ -157,7 +157,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         # Each release whose ledgers this version must keep usable; add one per release.
-        release: ["0.8.0", "0.9.0"]
+        release: ["0.8.0", "0.9.0", "0.10.0"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
