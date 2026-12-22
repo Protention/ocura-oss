@@ -41,11 +41,12 @@ python -m twine check dist/*
 ```
 
 Continuous integration runs the tests on Linux, macOS, and Windows for each supported
-Python version, and runs the remaining checks once. It then installs the built wheel
-and the built source distribution on all three systems and runs the tests against the
-installed copy. It also installs the wheel in a virtual environment, as the README says
-to, and activates it in bash and in both PowerShell versions. There it runs the README's
-commands, using `.github/scripts/quickstart.sh` and `.github/scripts/quickstart.ps1`, and
+Python version. It runs the remaining checks once, and checks types for each of those
+systems. It then installs the built wheel and the built source distribution on all three
+systems and runs the tests against the installed copy. It also installs the wheel in a
+virtual environment, as the README says to, and activates it in bash and in both
+PowerShell versions. There it runs the README's commands, using
+`.github/scripts/quickstart.sh` and `.github/scripts/quickstart.ps1`, and
 `.github/scripts/environment.py` checks that runs start that environment's programs.
 When you change a command that the README shows, update the two quickstart scripts to match.
 

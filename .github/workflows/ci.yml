@@ -57,8 +57,12 @@ jobs:
         run: python -m ruff check src tests tools examples
       - name: Check formatting
         run: python -m ruff format --check src tests tools examples
-      - name: Check types
-        run: python -m mypy src/ocura_oss
+      # mypy skips code meant for another platform, so one run would leave some unchecked.
+      - name: Check types for each platform
+        run: |
+          for platform in linux darwin win32; do
+            python -m mypy --platform "$platform" src/ocura_oss
+          done
       - name: Check migration tool types
         run: python -m mypy --strict tools/migrations/migrate_0_4.py
       - name: Check version, changelog, and documentation agree
