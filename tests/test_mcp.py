@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -269,6 +270,15 @@ class McpLaunchTests(unittest.TestCase):
         for name in ("train.bat", r".\Train.CMD", "train.bat. "):
             with self.assertRaisesRegex(StoreError, "batch file"):
                 mcp.Server(cli.main, self.root, allowed=[[name, "fast"]])
+        # A bare name can stand for one, at the start or by the time a client uses it.
+        path = os.pathsep.join([str(self.root), os.environ["PATH"]])
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            self.server = mcp.Server(cli.main, self.root, allowed=[["ocura-tool"]])
+            (self.root / "ocura-tool.cmd").write_text("@echo %1")
+            refused, failed = self.result("run", command=["ocura-tool", "&echo", "ran"])
+            self.assertEqual((refused["error"]["code"], failed), ("invalid_input", True))
+            with self.assertRaisesRegex(StoreError, "batch file"):
+                mcp.Server(cli.main, self.root, allowed=[["ocura-tool"]])
 
 
 if __name__ == "__main__":

@@ -2,6 +2,14 @@
 
 This file records user-visible changes to Ocura OSS.
 
+## Unreleased
+
+- Find a command's program on `PATH` on every platform. `ocura-oss run -- python` now
+  runs the active virtual environment's Python on Windows too. Before, it ran the base
+  Python that the environment was made from. A name that stands for a batch file, such
+  as `npm`, now starts there as well, and `mcp --allow-run` refuses it as it does
+  `npm.cmd`.
+
 ## 0.10.0 - 2026-12-18
 
 - Compare any two finished attempts with `compare RUN_A RUN_B`, Python

@@ -28,6 +28,24 @@ from typing import Any
 _STOP_SIGNALS = tuple(
     getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name)
 )
+# What Windows can start. PATHEXT may also list scripts, such as .PY, that it cannot.
+_PROGRAMS = (".com", ".exe", ".bat", ".cmd")
+
+
+def find_program(name: str) -> str:
+    """Return the file ``PATH`` gives for a bare *name* on Windows, or *name* itself.
+
+    Windows would look beside the running Python first. In a virtual environment that
+    is where the base Python is, so ``python`` would not be the environment's own. It
+    would also miss batch files, such as the ``npm.cmd`` that ``npm`` stands for.
+    """
+    if sys.platform == "win32" and not os.path.dirname(name):
+        names = [name] if name.lower().endswith(_PROGRAMS) else [name + end for end in _PROGRAMS]
+        for folder in filter(None, os.get_exec_path()):
+            for path in (os.path.join(folder, each) for each in names):
+                if os.path.isfile(path):
+                    return path
+    return name
 
 
 @contextlib.contextmanager
@@ -248,6 +266,7 @@ class Tether:
 
     def launch(self, command: Sequence[str], **options: Any) -> subprocess.Popen:
         """Launch with supervision, falling back only where it is unavailable."""
+        command = [find_program(command[0]), *command[1:]]
         extra = self.popen_options()
         try:
             process = subprocess.Popen(command, **options, **extra)  # noqa: S603

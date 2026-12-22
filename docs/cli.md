@@ -264,6 +264,8 @@ a variation before executing it.
 
 The command runs with `shell=False` in the project root and inherits the invoking process environment. The recorder skips `ocura-oss.toml` unless you request `--observe`.
 
+A bare program name is looked up on `PATH`, so `python` is the active virtual environment's. `uvx ocura-oss` puts its own environment first there; name the Python you want by its path instead. On Windows, a name can also stand for a `.bat` or `.cmd` file, as `npm` does. Windows runs such a file through `cmd.exe`, which gives characters such as `&` and `%` in its arguments a meaning.
+
 `--minimal` records identifiers, timing, status and one masked placeholder per token. It turns off output streaming and recording. It rejects labels, child branches, other pathways, substitution, context and observations. It cannot limit what the program does with its arguments or environment.
 
 With `--observe`, review all [sources](state-and-verification.md#observed-values) first. A missing, empty or unmatched mapping stops the run before launch. Mapping requires [schema 4](state-and-verification.md#earlier-releases). The JSON result reports `observation_counts` with `recorded` and `unavailable`. Read `show RUN_ID --json` to access `run.observed`. A connected MCP client can retrieve those values.
@@ -1114,8 +1116,13 @@ the client may launch, and may be repeated:
 The client can then run `python train.py --lr 3e-4`, but not `python other.py`. The words
 must match exactly, and any arguments may follow them. Quote a word that contains
 spaces; a backslash is an ordinary character. On Windows, the command cannot be a
-`.bat` or `.cmd` file, because Windows can run its arguments as commands. Name the
-program it starts instead. The server adds three tools:
+`.bat` or `.cmd` file, or a name such as `npm` that stands for one, because Windows can
+run its arguments as commands. Name the program it starts instead.
+
+The server looks a program up on its own `PATH`, which need not include your virtual
+environment. To be sure which Python runs, give its full path.
+
+The server adds three tools:
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |

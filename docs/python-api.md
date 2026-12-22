@@ -230,7 +230,7 @@ execution failure can leave the child pathway in place, even with no run recorde
 imply that no child was created. Repeating the combined call creates another
 child; no automatic retry occurs. See [recovery guidance](automation.md#handle-uncertain-execution-without-duplicate-work).
 
-The child runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. With `observe=True`, mapped environment values can enter the record even if `capture=False`.
+The child runs with `shell=False` and the project root as its working directory. A bare program name is [looked up on `PATH`](cli.md#run). The child inherits the invoking process environment. With `observe=True`, mapped environment values can enter the record even if `capture=False`.
 
 Stdout and stderr are stored separately under `.ocura-oss/logs/` by default. With `capture=False`, the record has `output_capture` set to `OutputCapture.NONE` and `None` in its six log fields. `mirror=True` still streams the output. With `minimal=True`, both capture and mirroring are disabled, even if requested.
 

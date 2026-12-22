@@ -9,6 +9,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ocura_oss import model, runner
 from ocura_oss.store import Store, StoreError
@@ -83,6 +84,27 @@ class RunnerTests(unittest.TestCase):
         branch_point = self.store.load_branch_point(execution.branch_point.id)
         self.assertEqual(branch_point.kind, "terminal")
         self.assertTrue(branch_point.branchable)
+
+    def test_a_bare_name_starts_the_program_that_path_gives(self):
+        # Left alone, Windows would start the base Python, which is beside the running one.
+        windows = sys.platform == "win32"
+        folders = [self.store.root / name for name in ("scripts", "bin")]
+        for folder in folders:
+            folder.mkdir()
+        (folders[0] / "python.py").touch()  # Not a program, though PATHEXT can list .PY.
+        program = folders[1] / ("python.cmd" if windows else "python")
+        program.write_text("@echo from PATH" if windows else "#!/bin/sh\necho from PATH\n")
+        program.chmod(0o755)
+        path = os.pathsep.join([*map(str, folders), os.environ["PATH"]])
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            record = runner.run_command(
+                self.store,
+                pathway_id=self.pathway.id,
+                argv=["python", "-c", "print('another Python')"],
+                declared_parameters={},
+            ).record
+        self.assertEqual(self.store.read_verified_log(run_id=record.id).split(), [b"from", b"PATH"])
+        self.assertEqual(record.command[0], "python")
 
     def test_every_attempt_yields_one_run_and_one_terminal_branch_point(self):
         cases = [
