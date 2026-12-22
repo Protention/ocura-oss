@@ -9,6 +9,10 @@ This file records user-visible changes to Ocura OSS.
   Python that the environment was made from. A name that stands for a batch file, such
   as `npm`, now starts there as well, and `mcp --allow-run` refuses it as it does
   `npm.cmd`.
+- List the newest runs first in `runs`, `Store.list_runs()` and the MCP `runs` tool,
+  so that the first page of 100 holds the latest ones. `--oldest-first`, or
+  `oldest_first=True` in Python, gives the earlier order. Use it with `--after` to
+  follow new runs.
 
 ## 0.10.0 - 2026-12-18
 

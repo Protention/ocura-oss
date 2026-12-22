@@ -489,17 +489,18 @@ temporary disk headroom. See [log compression](autocompression.md).
 
 ```text
 ocura-oss runs [--pathway ID] [--outcome OUTCOME] [--tag TAG] [--observed KEY=VALUE]... [--after ID]
-               [--limit N | --all] [--json] [--root PATH]
+               [--oldest-first] [--limit N | --all] [--json] [--root PATH]
 ocura-oss show ID [--command] [--json] [--root PATH]
 ```
 
-`runs` lists finalized runs by terminal record timestamp, then ID, including earlier
-failed attempts on a pathway. Each entry carries the run record ID and the `branch_point_id`
+`runs` lists finalized runs, newest first, by terminal record timestamp, then ID, including
+earlier failed attempts on a pathway. Each entry carries the run record ID and the `branch_point_id`
 to pass to `branch --from`. `--limit` defaults to 100 and accepts 1 through 1000;
 `--all` returns every match instead. `--pathway` selects one pathway; `--outcome`
 accepts the recorded outcomes listed under `run`. `--tag` selects the runs carrying
 one [tag](#note-and-tag). `--after` resumes strictly after
-a branch point, normally the previous page's `next_after`.
+a branch point, normally the previous page's `next_after`. `--oldest-first` reverses
+the order, so that `--after` gives the runs that finished since.
 
 `--observed` keeps the runs whose [observed values](state-and-verification.md#observed-values)
 match. Repeat it to require several:
@@ -552,11 +553,15 @@ opens only the records it returns plus any whose files are new or changed. With 
 index off or unavailable, each page scans the branch point records once, and every
 one must validate, even when filters exclude it. `verify` still checks every record.
 
-Each page reads the clock and counts unfinished attempts before it scans, and
+A walk through the pages lists every run that had finished when it began. To see one
+that finishes later, start again from the first page. `unfinished_attempts` counts the
+runs still unfinished when a page was read, and `attempts` lists them.
+
+To follow a ledger as it grows, use `--oldest-first` and resume after the last run you
+saw. Such a page reads the clock and counts unfinished attempts before it scans, and
 lists only runs that finished before then; a run stamped with that same clock
 reading waits for a later page. A run still unfinished at that moment can finish
-behind the page's cursor, where `--after` will not return it.
-`unfinished_attempts` counts those runs, and `attempts` lists them. A walk in which
+behind the page's cursor, where `--after` will not return it. A walk in which
 every page reports `unfinished_attempts: 0` lists every run that finished before
 its last page. Otherwise, list again once they finish or `recover` closes them.
 This relies on the system clock not stepping backward.

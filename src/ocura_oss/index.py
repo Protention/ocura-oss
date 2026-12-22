@@ -53,26 +53,30 @@ class Index:
     def page(
         self,
         *,
-        before: str,
-        after: tuple[str, str] | None,
+        low: tuple[str, str] | None,
+        high: tuple[str, str] | None,
         pathway_id: str | None,
         outcome: str | None,
         limit: int | None,
-        run_ids: frozenset[str] | None = None,
+        run_ids: frozenset[str] | None,
+        oldest_first: bool,
     ) -> tuple[list[str], int]:
         """Return branch point IDs in finish order, and how many records have no place in it.
 
-        *run_ids* keeps the branch points of those runs.
+        They lie between *low* and *high*. *run_ids* keeps the branch points of those runs.
         """
-        where, values = ["created_at < ?"], [before]
+        where: list[str] = ["created_at IS NOT NULL"]
+        values: list[str] = []
         for column, value in (("pathway_id", pathway_id), ("outcome", outcome)):
             if value is not None:
                 where.append(f"{column} = ?")
                 values.append(value)
-        if after is not None:
-            where.append("(created_at > ? OR (created_at = ? AND name > ?))")
-            values += [after[0], after[0], after[1]]
-        chosen, order = " AND ".join(where), "ORDER BY created_at, name LIMIT ?"
+        for side, place in ((">", low), ("<", high)):
+            if place is not None:
+                where.append(f"(created_at {side} ? OR (created_at = ? AND name {side} ?))")
+                values += [place[0], *place]
+        chosen, way = " AND ".join(where), "ASC" if oldest_first else "DESC"
+        order = f"ORDER BY created_at {way}, name {way} LIMIT ?"
         query = f"SELECT name, run_id FROM points WHERE {chosen} {order}"
         with self._synced("points") as connection:
             # A list of runs is matched here, so SQL cannot cut the page short.

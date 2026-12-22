@@ -363,7 +363,9 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         help="command tokens after -- (required); executed verbatim",
     )
 
-    runs_parser = subparsers.add_parser("runs", help="page recorded runs without reading logs")
+    runs_parser = subparsers.add_parser(
+        "runs", help="page recorded runs, newest first, without reading logs"
+    )
     runs_parser.add_argument("--pathway", metavar="ID", help="only runs on this pathway")
     runs_parser.add_argument("--outcome", choices=[item.value for item in model.Outcome])
     runs_parser.add_argument("--tag", metavar="TAG", help="only runs carrying this tag")
@@ -377,6 +379,11 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     )
     runs_parser.add_argument(
         "--after", metavar="ID", help="continue after this branch point: a page's next_after"
+    )
+    runs_parser.add_argument(
+        "--oldest-first",
+        action="store_true",
+        help="reverse the order; with --after, list the runs that finished since",
     )
     page_size = runs_parser.add_mutually_exclusive_group()
     page_size.add_argument(
@@ -1252,6 +1259,7 @@ def _runs(args: argparse.Namespace) -> int:
         limit=None if args.all else args.limit,
         tag=args.tag,
         observed=args.observed,
+        oldest_first=args.oldest_first,
     )
     if args.json:
         _emit_json(page.to_dict())
@@ -1266,7 +1274,7 @@ def _runs(args: argparse.Namespace) -> int:
         if page.next_after is not None:
             print(f"next after: {page.next_after}")
         if page.unfinished_attempts:
-            print(f"unfinished attempts: {page.unfinished_attempts} (may finish behind this page)")
+            print(f"unfinished attempts: {page.unfinished_attempts} (not listed; see `attempts`)")
         if page.newer_runs:
             print(f"runs not listed: {page.newer_runs} (need a newer ocura-oss; see `verify`)")
         if page.unobserved:

@@ -86,7 +86,8 @@ def main(release: str) -> None:
             version: tuple[str, ...], runs: list[dict], *, minimal: tuple[str, ...] = ()
         ) -> None:
             assert result(version, "verify")["status"] == "ok"
-            listed = [item["id"] for item in result(version, "runs", "--all")["runs"]]
+            order = ["--oldest-first"] if version == new else []  # The only order up to 0.10.
+            listed = [item["id"] for item in result(version, "runs", "--all", *order)["runs"]]
             assert [key for key in listed if key in minimal] == list(minimal), listed
             logged = [key for key in listed if key not in minimal]
             assert logged == [item["run_id"] for item in runs], listed

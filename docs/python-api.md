@@ -839,7 +839,7 @@ anything.
 store.list_runs(
     *, pathway_id: str | None = None, outcome: Outcome | None = None,
     after: str | None = None, limit: int | None = 100, tag: str | None = None,
-    observed: Iterable[str | ObservedFilter] = (),
+    observed: Iterable[str | ObservedFilter] = (), oldest_first: bool = False,
 ) -> RunPage
 store.inspect_run(run_id: str) -> RunInspection
 ```
@@ -866,7 +866,8 @@ Each `ListedRun` holds `branch_point_id: str`,
 types live in `ocura_oss.store`. Their `to_dict()` methods include verification scope. `RunInspection.to_dict(include_command=True)`
 includes command arguments, which are omitted by default.
 
-Listing orders runs by branch point timestamp and ID, checks every scanned branch point record,
+Listing puts the newest run first, by branch point timestamp and ID; `oldest_first=True`
+reverses that. It checks every scanned branch point record,
 retains earlier failures, and keeps at most `limit + 1` candidates; `limit=None`
 returns every match from one scan. *after* is a branch point ID, normally a page's
 `next_after`. Inspection validates one selected run and its lineage and scans for

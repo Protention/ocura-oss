@@ -118,10 +118,10 @@ an agent. New ledgers include `.ocura-oss/.gitignore`. For older ones, ignore
 
 ## Choose the comparison
 
-- **Two runs you already made.** Find them with `ocura-oss runs`. Pass the two
-  run IDs to `ocura-oss compare RUN_A RUN_B` in the order you want. Unique
-  prefixes of at least four hexadecimal characters work too. This also
-  lets you pick an earlier retry.
+- **Two runs you already made.** Find them with `ocura-oss runs`, which lists the
+  newest first. Pass the two run IDs to `ocura-oss compare RUN_A RUN_B` in the
+  order you want. Unique prefixes of at least four hexadecimal characters work
+  too. This also lets you pick an earlier retry.
 - **A planned variation.** Use a run's `branch_point_id` to record a reason.
   In the example below replace `POINT` with that ID and supply your command.
 

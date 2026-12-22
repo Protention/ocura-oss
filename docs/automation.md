@@ -203,10 +203,10 @@ It returns the latest run on each child pathway. Bare `compare` selects the newe
 source with children, which may belong to a different experiment. A successful
 exit can still mean `no_branch` or `partial`. Check `state` and the selected run IDs.
 
-For a large history, `runs --limit N --after ID` pages by branch point timestamp
-and ID. A walk in which every page reports `unfinished_attempts: 0` lists every
-run that finished before its last page; otherwise list again once those runs
-finish or `recover` closes them. A series of reads is not a transaction or a frozen snapshot.
+For a large history, `runs --limit N --after ID` pages back from the newest run. To
+pick up runs that finish later, resume with `--oldest-first --after ID`; the
+[CLI reference](cli.md#runs-and-show) says when such a walk is complete. A series of
+reads is not a transaction or a frozen snapshot.
 For a stable copy with no writers or unfinished attempts, pass `--archive` to read
 without creating ledger locks.
 

@@ -79,7 +79,7 @@ class HistoryExampleTests(unittest.TestCase):
         self.assertEqual({item["run_id"] for item in result["runs"]}, expected)
         pathways = {item["pathway_id"]: item for item in result["pathways"]}
         self.assertEqual(pathways[empty.id]["run_ids"], [])
-        self.assertEqual(pathways[first.id]["run_ids"], [failed.record.id, retry.record.id])
+        self.assertEqual(pathways[first.id]["run_ids"], [retry.record.id, failed.record.id])
         self.assertEqual(pathways[second.id]["reason"], "second variation")
         self.assertEqual(pathways[first.id]["source_branch_point_id"], baseline.branch_point.id)
         self.assertEqual(result["discovery"]["completeness"], "stable_archive")
