@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -448,6 +449,19 @@ class ContextTests(ProvenanceTestCase):
         (self.root / "train.py").write_text("print('v1')\n", "utf-8")
         self.git("add", "train.py")
         self.git("commit", "--quiet", "-m", "first")
+
+    @unittest.skipUnless(GIT and sys.platform == "win32", "requires git on Windows")
+    def test_a_git_program_in_the_current_folder_is_never_started(self):
+        self.commit_one_file()
+        (self.root / "git.exe").touch()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)  # It hides that folder.
+            self.assertIsNotNone(self.run_plain(context=True).context.git_revision)
+            os.environ["PATH"] = ""
+            with mock.patch.object(context.subprocess, "run", side_effect=AssertionError("ran")):
+                self.assertIsNone(self.run_plain(context=True).context.git_revision)
 
     @unittest.skipUnless(GIT, "requires git")
     def test_untracked_files_count_even_when_git_is_configured_to_hide_them(self):
