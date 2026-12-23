@@ -4,7 +4,7 @@ Thank you for contributing to Ocura OSS. Its scope is narrow, and focused change
 
 ## Before you start
 
-- Search the existing issues before opening a new one.
+- Check the [known issues](docs/known-issues.md) and search the existing issues before opening a new one.
 - Open an issue before proposing a new command, record field, or compatibility surface.
 - Keep changes within the local `run -> evidence -> branch point -> branch -> rerun -> compare` concept.
 - Do not include credentials, private records, generated `.ocura-oss/` state, or sensitive command output.
@@ -77,7 +77,7 @@ that do not. A changelog entry may be dated `Unreleased` until its release.
 To release, a maintainer:
 
 1. Sets the version, the changelog heading and date, and the document version lines,
-   then merges that change to `main`.
+   updates the [known issues](docs/known-issues.md), then merges that change to `main`.
 2. Tags the merged commit `vX.Y.Z` and pushes the tag.
 
 The release workflow then repeats the checks against the tag, builds the wheel and
