@@ -382,6 +382,30 @@ class RunnerTests(unittest.TestCase):
             log = self.store.read_verified_log(caught.exception.ids["run_id"], stream="stdout")
             self.assertEqual(log.count(b"a line"), 50)
 
+    def test_a_log_that_cannot_be_written_neither_stops_the_command_nor_counts_as_complete(self):
+        class Full(io.BytesIO):
+            def write(self, data):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        console = io.BytesIO()
+        child = "import time; print('first', flush=True); time.sleep(0.3); print('last')"
+        with (
+            mock.patch.object(runner, "open", lambda *_, **__: Full(), create=True),
+            contextlib.redirect_stdout(types.SimpleNamespace(buffer=console)),
+            self.assertRaisesRegex(StoreError, "is incomplete: No space left") as caught,
+        ):
+            runner.run_command(
+                self.store,
+                pathway_id=self.pathway.id,
+                argv=[sys.executable, "-c", child],
+                declared_parameters={},
+                mirror=True,
+            )
+        self.assertEqual(console.getvalue().split(), [b"first", b"last"])
+        self.assertEqual(caught.exception.execution, "unknown")
+        self.assertEqual(self.store.list_run_records(), [])
+        self.assertEqual(len(self.store.list_attempts()), 1)
+
     def test_quiet_mode_keeps_output_out_of_the_console(self):
         console = io.StringIO()
         with contextlib.redirect_stdout(console):

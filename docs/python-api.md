@@ -194,6 +194,10 @@ Run one trusted local command and record terminal evidence.
 A `StoreError` for invalid parameter data or an operating-system failure is also a
 `ValidationError` or `OSError`, the type `run()` raised for it before.
 
+With `mirror=True`, `run()` can also raise it once the command has ended. If a log could
+not be written in full, its `execution` is `unknown`, and `recover()` records the run. If
+only showing the output failed, it is `recorded`. The command ran to its end either way.
+
 If observations are requested on a schema 3 ledger, `run` raises `StoreError` before
 creating a child or launching the workload. Use `observe=False` to keep working
 with an older reader. See [recovery across releases](state-and-verification.md#earlier-releases).

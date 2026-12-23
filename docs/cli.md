@@ -297,7 +297,7 @@ One run produces:
 - one stdout log and one stderr log, unless `--no-capture` or `--minimal` is present
 - one branchable terminal branch point
 
-The attempt is journaled under `.ocura-oss/attempts/` before the command launches, and that entry is removed once the run record and branch point are written.
+The attempt is journaled under `.ocura-oss/attempts/` before the command launches, and that entry is removed once the run record and branch point are written. If a log cannot be written in full, as on a full disk, the command still runs to its end, but `run` exits with status 2 and leaves the attempt for [`recover`](#recover). With `--quiet` or `--json` the command writes its logs itself, and gets such an error itself.
 
 A passing command records `passed`. A nonzero return code records `failed`. A launch error records `launch_failed`. The first Ctrl+C stops the command and records `interrupted`, retaining any captured output. A request to stop the `run` process does the same (`SIGTERM` or `SIGHUP` on Linux and macOS, Ctrl+Break on Windows). A second Ctrl+C or a killed `run` process leaves the attempt unfinished until [`recover`](#recover) closes it as `abandoned`. The operating system ends the command on Windows and Linux. On macOS the command keeps running. See [when the recorder stops](state-and-verification.md#when-the-recorder-stops).
 

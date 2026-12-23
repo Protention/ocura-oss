@@ -266,6 +266,14 @@ def run_command(
                 stopped,
                 pumps,
             )
+            for pump in pumps:
+                if pump.log_failure is not None:
+                    _finish_showing(pumps, interrupted)
+                    raise StoreError(
+                        f"the log of {run_id} is incomplete: {pump.log_failure.strerror};"
+                        " `recover` records the run with what was saved",
+                        code=classify_os_error(pump.log_failure),
+                    )
             logs.close()
             duration = max(counter() - started_counter, 0.0)
             finished_at = clock()
@@ -460,6 +468,7 @@ class _Pump:
 
     def __init__(self, source: IO[bytes], sink: BinaryIO | None, echo: Any) -> None:
         self.failure: BaseException | None = None
+        self.log_failure: OSError | None = None
         self._source = source
         self._sink = sink
         self._logged = False
@@ -492,9 +501,7 @@ class _Pump:
                     # This returns what the command has written so far. ``source.read``
                     # would hold it back until a whole chunk had arrived or it had exited.
                     chunk = os.read(self._source.fileno(), _PUMP_CHUNK)
-                    if self._sink is not None:
-                        self._sink.write(chunk)
-                        self._sink.flush()
+                    self._log(chunk)
                 except (OSError, ValueError):
                     chunk = b""
                 if not chunk:
@@ -504,6 +511,18 @@ class _Pump:
                     return
                 self._unshown.append(chunk)
             self._show()
+
+    def _log(self, chunk: bytes) -> None:
+        if self._sink is None:
+            return
+        try:
+            self._sink.write(chunk)
+            self._sink.flush()
+        except OSError as exc:  # Such as a full disk. The command goes on without its log.
+            self.log_failure = exc
+            with contextlib.suppress(OSError):
+                self._sink.close()  # Or what it still holds would fail again later.
+            self._sink = None
 
     def _show(self) -> None:
         # One thread at a time shows everything, in order. The other goes on logging.
