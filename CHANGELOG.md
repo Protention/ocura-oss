@@ -4,6 +4,10 @@ This file records user-visible changes to Ocura OSS.
 
 ## Unreleased
 
+- Keep a run's logs complete when what reads its output is slow, as a pager can be. Before,
+  the last output could be missing from the log while the run was recorded as complete, and
+  `run` could crash as it ended. If showing the output fails, as on a full disk, `run` now
+  reports it once the run is recorded, and so does Python's `run(mirror=True)`.
 - Find a command's program on `PATH` on every platform. `ocura-oss run -- python` now
   runs the active virtual environment's Python on Windows too. Before, it ran the base
   Python that the environment was made from. A name that stands for a batch file, such

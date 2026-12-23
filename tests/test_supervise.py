@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from ocura_oss import api, runner, supervise
+from ocura_oss.model import Outcome
 from ocura_oss.store import Store
 
 WAIT_SECONDS = 30.0
@@ -157,6 +158,15 @@ class RecorderTests(unittest.TestCase):
         self.addCleanup(self.reap, recorder)
         wait_until(lambda: size(self.beat) > 0, "the command starts")
         return recorder
+
+    def send_stop(self, recorder):
+        if sys.platform != "win32":
+            recorder.send_signal(signal.SIGTERM)
+            return
+        try:
+            os.kill(recorder.pid, signal.CTRL_BREAK_EVENT)
+        except OSError as exc:
+            self.skipTest(f"no console to deliver Ctrl+Break through: {exc}")
 
     def reap(self, recorder):
         if recorder.poll() is None:
@@ -306,11 +316,30 @@ class RecorderTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Ctrl+Break is a Windows console event")
     def test_ctrl_break_stops_the_command_and_records_the_run(self):
         recorder = self.record(BEAT, self.beat, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-        try:
-            os.kill(recorder.pid, signal.CTRL_BREAK_EVENT)
-        except OSError as exc:
-            self.skipTest(f"no console to deliver Ctrl+Break through: {exc}")
+        self.send_stop(recorder)
         self.assert_interrupted(recorder)
+
+    def test_a_stop_request_ends_a_run_whose_output_nobody_reads(self):
+        windows = sys.platform == "win32"
+        child = "import time; print('x' * 1_000_000, flush=True); time.sleep(120)"
+        recorder = subprocess.Popen(
+            [sys.executable, "-m", "ocura_oss", "run", "--root", str(self.root)]
+            + ["--", sys.executable, "-c", child],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0,
+        )
+        self.addCleanup(self.reap, recorder)
+        logs = self.root / ".ocura-oss" / "logs"
+        wait_until(
+            lambda: any(size(log) and is_quiet(log) for log in logs.glob("*.stdout.log")),
+            "nothing takes the output any more",
+        )
+        self.send_stop(recorder)
+        self.assertEqual(recorder.wait(timeout=WAIT_SECONDS), 1)
+        (run,) = self.store.list_run_records()
+        self.assertEqual(run.outcome, Outcome.INTERRUPTED)
+        self.assertEqual(self.store.list_attempts(), [])
 
     @unittest.skipUnless(
         sys.platform in ("win32", "linux"),

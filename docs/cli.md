@@ -303,7 +303,7 @@ A passing command records `passed`. A nonzero return code records `failed`. A la
 
 #### Text output
 
-The final text summary includes run, branch point and pathway IDs, outcome, duration, log paths, and the return code or launch category when available. Without logs it states `output: not captured`. With `--observe` it shows how many values were recorded and how many were unavailable. Use `show RUN_ID` to inspect details privately.
+The final text summary includes run, branch point and pathway IDs, outcome, duration, log paths, and the return code or launch category when available. Without logs it states `output: not captured`. With `--observe` it shows how many values were recorded and how many were unavailable. Use `show RUN_ID` to inspect details privately. If showing the command's output fails, as on a full disk, `run` says so and exits with status 2, with the run and its logs recorded.
 
 The run summary prints each log's current file. The run record keeps the logical
 path, which never changes; compressed physical storage appends `.gz`. Use `logs ID`

@@ -1124,7 +1124,7 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
         if storage_warnings:
             payload["storage_warnings"] = list(storage_warnings)
         _emit_json(payload)
-    else:
+    elif not runner.still_showing():
         _print_run(execution, files)
     if record.outcome is model.Outcome.LAUNCH_FAILED:
         return EXIT_LAUNCH_FAILED

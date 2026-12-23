@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import contextlib
+import errno
 import hashlib
 import io
 import os
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -324,6 +327,60 @@ class RunnerTests(unittest.TestCase):
             )
         self.assertEqual(execution.record.return_code, 0)
         self.assertEqual(logged_live, [b"early" + os.linesep.encode()])
+
+    def test_a_slow_reader_keeps_no_output_from_the_log(self):
+        reading = threading.Event()
+
+        class Pager(io.BytesIO):
+            def write(self, data):
+                reading.wait(30)
+                super().write(data)  # Returns nothing, as a program's own stream may.
+
+        def record():
+            child = "import time; print('first', flush=True); time.sleep(0.3); print('last')"
+            runner.run_command(
+                self.store,
+                pathway_id=self.pathway.id,
+                argv=[sys.executable, "-c", child],
+                declared_parameters={},
+                mirror=True,
+            )
+
+        pager = Pager()
+        with contextlib.redirect_stdout(types.SimpleNamespace(buffer=pager)):
+            run = threading.Thread(target=record, daemon=True)
+            run.start()
+            deadline = time.monotonic() + 30
+            while not (saved := self.store.list_run_records()) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            log = self.store.read_verified_log(saved[0].id, stream="stdout")
+            reading.set()
+            run.join(30)
+        self.assertEqual(log.split(), [b"first", b"last"])
+        self.assertEqual(pager.getvalue(), log)
+
+    def test_a_display_that_fails_is_reported_once_the_run_is_recorded(self):
+        class Full(io.BytesIO):
+            def write(self, data):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        child = "for _ in range(50): print('a line', flush=True)"
+        for stream, problem in ((Full(), "No space left"), (io.StringIO(), "string argument")):
+            with (
+                self.subTest(problem),
+                contextlib.redirect_stdout(types.SimpleNamespace(buffer=stream)),
+                self.assertRaisesRegex(StoreError, problem) as caught,
+            ):
+                runner.run_command(
+                    self.store,
+                    pathway_id=self.pathway.id,
+                    argv=[sys.executable, "-c", child],
+                    declared_parameters={},
+                    mirror=True,
+                )
+            self.assertEqual(caught.exception.execution, "recorded")
+            log = self.store.read_verified_log(caught.exception.ids["run_id"], stream="stdout")
+            self.assertEqual(log.count(b"a line"), 50)
 
     def test_quiet_mode_keeps_output_out_of_the_console(self):
         console = io.StringIO()
