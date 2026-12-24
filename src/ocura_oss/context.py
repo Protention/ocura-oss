@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 
 from ocura_oss import model
 from ocura_oss.errors import classify_os_error
 from ocura_oss.store import STATE_DIR_NAME, StoreError, size_and_sha256
+from ocura_oss.supervise import find_program
 
 _GIT_TIMEOUT = 10.0
 _HEX_DIGITS = frozenset("0123456789abcdef")
@@ -90,9 +92,12 @@ def _git(root: Path, *arguments: str) -> bytes | None:
     Git prints paths in the repository's own encoding, which need not be one
     this platform's default codec can decode, so the output stays bytes.
     """
+    program = find_program("git")
+    if sys.platform == "win32" and program == "git":
+        return None  # Not on PATH. Windows would run one from the current folder instead.
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, shell=False
-            ["git", *arguments],
+            [program, *arguments],
             cwd=str(root),
             capture_output=True,
             timeout=_GIT_TIMEOUT,

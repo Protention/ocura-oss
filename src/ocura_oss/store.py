@@ -144,8 +144,8 @@ class RunPage:
     """Finalized runs ordered by terminal timestamp and ID; logs are not verified.
 
     ``unfinished_attempts`` counts runs not finished when the page was read.
-    They can finish behind its cursor, so a walk is complete only if every page
-    reported none. ``newer_runs`` counts runs left out of the page because they
+    Oldest first, they can finish behind its cursor, so a walk is complete only if
+    every page reported none. ``newer_runs`` counts runs left out because they
     need a newer version of the package to read. Of runs which no known value
     ruled out, ``unmapped`` counts those lacking a requested mapping, and
     ``unobserved`` those with all mappings but at least one value missing.
@@ -753,21 +753,22 @@ class Store:
         limit: int | None = 100,
         tag: str | None = None,
         observed: Iterable[str | model.ObservedFilter] = (),
+        oldest_first: bool = False,
     ) -> RunPage:
-        """Page finalized runs by terminal branch point timestamp and ID.
+        """Page finalized runs, newest first, by terminal branch point timestamp and ID.
 
         Each returned run's records and lineage are checked; log contents are not.
         Every branch point record's envelope and fields are checked too, unless
         the ledger has an index: then those outside the page are read only when
         their files are new or changed. *after* is a page's ``next_after`` branch
-        point. A run unfinished when a page is read
-        can finish behind its cursor; that page counts it in
-        ``unfinished_attempts``. ``limit=None`` returns every match. *tag* keeps
+        point, and continues from there. With *oldest_first* it gives the runs that
+        finished since; one still unfinished when a page is read can finish behind
+        its cursor. ``limit=None`` returns every match. *tag* keeps
         the runs whose note carries that tag, and *observed* those whose observed
         values pass every filter, such as ``"lr=1e-5..3e-4"``.
         """
         filters = tuple(map(_observed_filter, observed))
-        page = (pathway_id, outcome, after, limit, tag, filters)
+        page = (pathway_id, outcome, after, limit, tag, filters, oldest_first)
         try:
             return self._list_runs(*page, scan=False)
         except _StaleIndex:
@@ -781,6 +782,7 @@ class Store:
         limit: int | None,
         tag: str | None,
         filters: tuple[model.ObservedFilter, ...],
+        oldest_first: bool,
         *,
         scan: bool,
     ) -> RunPage:
@@ -794,13 +796,16 @@ class Store:
         self.load_ledger()
         if pathway_id is not None:
             self.load_pathway(pathway_id)
-        start = None
+        low = high = None  # The page lies between these places in finish order.
         if after is not None:
-            boundary = self._load_structural("branch_point", after, model.branch_point_from_payload)
-            start = (boundary.created_at, boundary.id)
-        # Read before the scan. A run this page could miss either has an attempt
-        # now or is stamped at or after now, which only later pages list.
-        now = model.format_timestamp(model.utc_now())
+            high = _finish_order(
+                self._load_structural("branch_point", after, model.branch_point_from_payload)
+            )
+        if oldest_first:
+            # Read before the scan. A run this page could miss either has an attempt
+            # now or is stamped at or after now, which only later pages list. Newest
+            # first, no later page would, so a page keeps every run it finds.
+            low, high = high, (model.format_timestamp(model.utc_now()), "")
         unfinished = sum(1 for _ in self.attempts_dir.glob("*.json"))
         tagged = None
         if tag is not None:
@@ -813,16 +818,19 @@ class Store:
             )
 
         def wanted(point: model.BranchPoint) -> bool:
+            place = _finish_order(point)
             return (
                 (pathway_id is None or point.pathway_id == pathway_id)
                 and (outcome is None or point.outcome is outcome)
                 and (tagged is None or point.run_id in tagged)
-                and point.created_at < now
-                and (start is None or (point.created_at, point.id) > start)
+                and (low is None or place > low)
+                and (high is None or place < high)
             )
 
         ahead = None if limit is None else limit + 1
-        chosen = self._indexed_page(wanted, pathway_id, outcome, now, start, ahead, tagged)
+        chosen = self._indexed_page(
+            wanted, pathway_id, outcome, low, high, ahead, tagged, oldest_first
+        )
         if chosen is None:
             newer_files: list[Path] = []
             candidates = (
@@ -836,9 +844,11 @@ class Store:
                 if wanted(point)
             )
             if ahead is None:
-                chosen = sorted(candidates, key=_finish_order), len(newer_files)
+                ordered = sorted(candidates, key=_finish_order, reverse=not oldest_first)
             else:
-                chosen = heapq.nsmallest(ahead, candidates, key=_finish_order), len(newer_files)
+                pick = heapq.nsmallest if oldest_first else heapq.nlargest
+                ordered = pick(ahead, candidates, key=_finish_order)
+            chosen = ordered, len(newer_files)
         selected, unplaced = chosen
         shown = selected[:limit]
         more = len(selected) > len(shown)
@@ -1036,10 +1046,11 @@ class Store:
         wanted: Callable[[model.BranchPoint], bool],
         pathway_id: str | None,
         outcome: model.Outcome | None,
-        before: str,
-        after: tuple[str, str] | None,
+        low: tuple[str, str] | None,
+        high: tuple[str, str] | None,
         limit: int | None,
         run_ids: frozenset[str] | None,
+        oldest_first: bool,
     ) -> tuple[list[model.BranchPoint], int] | None:
         """Choose a page's branch points through the index; None means scan the records."""
         found = self._index()
@@ -1047,19 +1058,21 @@ class Store:
             return None
         try:
             names, unplaced = found.page(
-                before=before,
-                after=after,
+                low=low,
+                high=high,
                 pathway_id=pathway_id,
                 outcome=None if outcome is None else outcome.value,
                 limit=limit,
                 run_ids=run_ids,
+                oldest_first=oldest_first,
             )
             points = [self._indexed_point(name) for name in names]
         except (index.Unavailable, NewerRecord):
             return None
         # The index only chooses which records to read. A record that does not say
         # what the index holds for it means the index is wrong, so it is dropped.
-        if not all(map(wanted, points)) or points != sorted(points, key=_finish_order):
+        ordered = sorted(points, key=_finish_order, reverse=not oldest_first)
+        if not all(map(wanted, points)) or points != ordered:
             found.discard()
             return None
         return points, unplaced

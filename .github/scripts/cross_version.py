@@ -86,7 +86,8 @@ def main(release: str) -> None:
             version: tuple[str, ...], runs: list[dict], *, minimal: tuple[str, ...] = ()
         ) -> None:
             assert result(version, "verify")["status"] == "ok"
-            listed = [item["id"] for item in result(version, "runs", "--all")["runs"]]
+            order = ["--oldest-first"] if version == new else []  # The only order up to 0.10.
+            listed = [item["id"] for item in result(version, "runs", "--all", *order)["runs"]]
             assert [key for key in listed if key in minimal] == list(minimal), listed
             logged = [key for key in listed if key not in minimal]
             assert logged == [item["run_id"] for item in runs], listed
@@ -164,7 +165,7 @@ def main(release: str) -> None:
         assert len(schemas(root)) == 1, schemas(root)
         assert result(new, "show", runs[0]["run_id"])["note"]["text"] == "kept"
 
-        # An older reader must not turn a mapped attempt into a run without its values.
+        # A release that cannot keep a mapped attempt's values must leave the attempt alone.
         attempt = interrupt_recording(root, command, minimal=False)
         journal = attempt.read_bytes()
         recovery = subprocess.run(
@@ -175,12 +176,15 @@ def main(release: str) -> None:
             capture_output=True,
             check=False,
         )
-        assert recovery.returncode == 2, recovery
-        if written == {4}:
-            assert "observed-recovery" in recovery.stderr, recovery
-        assert attempt.read_bytes() == journal
-        assert not (root / ".ocura-oss" / "runs" / attempt.name).exists()
-        result(new, "recover")
+        if release in ("0.8.0", "0.9.0"):
+            assert recovery.returncode == 2, recovery
+            if written == {4}:
+                assert "observed-recovery" in recovery.stderr, recovery
+            assert attempt.read_bytes() == journal
+            assert not (root / ".ocura-oss" / "runs" / attempt.name).exists()
+            result(new, "recover")
+        else:
+            assert recovery.returncode == 0, recovery
         saved = result(new, "show", attempt.stem)["run"]
         assert saved["outcome"] == "abandoned" and saved["observed"]["batch"]["value"] == "8"
         assert text(new, "logs", attempt.stem).strip() == "4"

@@ -57,8 +57,12 @@ jobs:
         run: python -m ruff check src tests tools examples
       - name: Check formatting
         run: python -m ruff format --check src tests tools examples
-      - name: Check types
-        run: python -m mypy src/ocura_oss
+      # mypy skips code meant for another platform, so one run would leave some unchecked.
+      - name: Check types for each platform
+        run: |
+          for platform in linux darwin win32; do
+            python -m mypy --platform "$platform" src/ocura_oss
+          done
       - name: Check migration tool types
         run: python -m mypy --strict tools/migrations/migrate_0_4.py
       - name: Check version, changelog, and documentation agree
@@ -153,7 +157,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         # Each release whose ledgers this version must keep usable; add one per release.
-        release: ["0.8.0", "0.9.0"]
+        release: ["0.8.0", "0.9.0", "0.10.0"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,17 +176,20 @@ jobs:
         run: python .github/scripts/cross_version.py ${{ matrix.release }}
 
   quickstart:
-    name: README workflow (${{ matrix.os }}, ${{ matrix.shell }})
+    name: README workflow in a virtual environment (${{ matrix.os }}, ${{ matrix.shell }})
     needs: package
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, shell: bash }
-          - { os: macos-latest, shell: bash }
-          - { os: windows-latest, shell: pwsh }
-          - { os: windows-latest, shell: powershell }
+          - { os: ubuntu-latest, shell: bash, activate: source .venv/bin/activate }
+          - { os: macos-latest, shell: bash, activate: source .venv/bin/activate }
+          - { os: windows-latest, shell: pwsh, activate: .venv\Scripts\Activate.ps1 }
+          - { os: windows-latest, shell: powershell, activate: .venv\Scripts\Activate.ps1 }
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -194,18 +201,23 @@ jobs:
         with:
           name: distributions
           path: dist
-      - name: Install the built wheel
+      # As the README says to. The other jobs install into the runner's own Python, where
+      # a run that starts the wrong Python goes unnoticed.
+      - name: Install the built wheel in a virtual environment
         shell: bash
-        run: python -m pip install dist/*.whl
-      - name: Run the README workflow in bash
-        if: matrix.shell == 'bash'
-        shell: bash
-        run: bash .github/scripts/quickstart.sh
-      - name: Run the README workflow in PowerShell 7
-        if: matrix.shell == 'pwsh'
-        shell: pwsh
-        run: ./.github/scripts/quickstart.ps1
-      - name: Run the README workflow in Windows PowerShell 5.1
-        if: matrix.shell == 'powershell'
-        shell: powershell
-        run: ./.github/scripts/quickstart.ps1
+        run: |
+          python -m venv .venv
+          python -m pip --python .venv install dist/*.whl
+      - name: Check that runs use the active environment
+        run: |
+          ${{ matrix.activate }}
+          python .github/scripts/environment.py
+      - name: Run the README workflow
+        run: |
+          ${{ matrix.activate }}
+          ./.github/scripts/quickstart.${{ matrix.shell == 'bash' && 'sh' || 'ps1' }}
+      # Pinned like the MCP client above; the weekly run takes the newest release.
+      - name: Check that runs use the environment through uv run
+        run: |
+          python -m pip install "uv${{ github.event_name != 'schedule' && '==0.13.4' || '' }}"
+          uv run --no-project python .github/scripts/environment.py

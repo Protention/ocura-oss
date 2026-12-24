@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,12 +50,14 @@ class AgentAccessTests(unittest.TestCase):
         points = [baseline.branch_point, failed.branch_point, retry.branch_point]
         for point in points:
             self.store._save_branch_point(replace(point, created_at=points[0].created_at))
-        first = self.store.list_runs(limit=2)
-        second = self.store.list_runs(limit=2, after=first.next_after)
-        listed = [item.branch_point_id for page in (first, second) for item in page.runs]
-        self.assertEqual(listed, sorted(point.id for point in points))
-        self.assertIsNone(second.next_after)
-        self.assertEqual(self.store.list_runs(limit=None).runs, first.runs + second.runs)
+        for oldest_first in (False, True):
+            pages = partial(self.store.list_runs, oldest_first=oldest_first)
+            first = pages(limit=2)
+            second = pages(limit=2, after=first.next_after)
+            listed = [item.branch_point_id for page in (first, second) for item in page.runs]
+            self.assertEqual(listed, sorted((p.id for p in points), reverse=not oldest_first))
+            self.assertIsNone(second.next_after)
+            self.assertEqual(pages(limit=None).runs, first.runs + second.runs)
         selected = self.store.list_runs(pathway_id=child.id, outcome=Outcome.FAILED)
         self.assertEqual(
             selected.to_dict()["runs"],
@@ -88,10 +91,10 @@ class AgentAccessTests(unittest.TestCase):
             return iter(scanned)
 
         with patch.object(self.store, "_iter_typed", side_effect=publish_after_scan):
-            page = self.store.list_runs()
+            page = self.store.list_runs(oldest_first=True)
         self.assertEqual([item.run.id for item in page.runs], [later.record.id])
         self.assertEqual(page.unfinished_attempts, 1)
-        behind = self.store.list_runs(after=later.branch_point.id)
+        behind = self.store.list_runs(after=later.branch_point.id, oldest_first=True)
         self.assertEqual((behind.runs, behind.unfinished_attempts), ((), 0))
 
     def test_a_run_tied_with_the_page_clock_is_not_skipped(self):
@@ -104,10 +107,13 @@ class AgentAccessTests(unittest.TestCase):
         record = late.read_bytes()
         late.unlink()
         with patch("ocura_oss.model.utc_now", return_value=model.parse_timestamp(stamp, "time")):
-            first = self.store.list_runs(limit=1)
-        late.write_bytes(record)
+            first = self.store.list_runs(limit=1, oldest_first=True)
+            late.write_bytes(record)
+            # Newest first, no later page would list it, so it is there at once.
+            self.assertEqual(len(self.store.list_runs().runs), 2)
         # Resume after the last branch point shown, as a caller polling for new runs would.
-        rest = self.store.list_runs(after=first.runs[-1].branch_point_id if first.runs else None)
+        last = first.runs[-1].branch_point_id if first.runs else None
+        rest = self.store.list_runs(after=last, oldest_first=True)
         self.assertEqual((first.unfinished_attempts, rest.unfinished_attempts), (0, 0))
         self.assertEqual(len(first.runs + rest.runs), 2)
 
@@ -160,11 +166,11 @@ class AgentAccessTests(unittest.TestCase):
         page = self.invoke("runs", "--json", "--limit", "1")
         self.assertEqual(page.returncode, 0, page.stderr)
         payload = json.loads(page.stdout)
-        self.assertEqual(payload["runs"][0]["id"], first.record.id)
-        self.assertEqual(payload["next_after"], first.branch_point.id)
+        self.assertEqual(payload["runs"][0]["id"], second.record.id)
+        self.assertEqual(payload["next_after"], second.branch_point.id)
         following = self.invoke("runs", "--json", "--after", payload["next_after"])
-        self.assertEqual(json.loads(following.stdout)["runs"][0]["id"], second.record.id)
-        everything = json.loads(self.invoke("runs", "--json", "--all").stdout)
+        self.assertEqual(json.loads(following.stdout)["runs"][0]["id"], first.record.id)
+        everything = json.loads(self.invoke("runs", "--json", "--all", "--oldest-first").stdout)
         self.assertEqual(
             [item["id"] for item in everything["runs"]], [first.record.id, second.record.id]
         )

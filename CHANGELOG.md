@@ -2,6 +2,27 @@
 
 This file records user-visible changes to Ocura OSS.
 
+## Unreleased
+
+- Keep a run's logs complete when what reads its output is slow, as a pager can be. Before,
+  the last output could be missing from the log while the run was recorded as complete, and
+  `run` could crash as it ended. If showing the output fails, as on a full disk, `run` now
+  reports it once the run is recorded, and so does Python's `run(mirror=True)`.
+- Never record a run as complete when a log could not be written in full, as on a full disk.
+  The command now runs to its end, and the attempt is left for `recover`. Before, `run` cut
+  off the command's output, and could record a failure that the command would not have had.
+- Find a command's program on `PATH` on every platform. `ocura-oss run -- python` now
+  runs the active virtual environment's Python on Windows too. Before, it ran the base
+  Python that the environment was made from. A name that stands for a batch file, such
+  as `npm`, now starts there as well, and `mcp --allow-run` refuses it as it does
+  `npm.cmd`.
+- Start only the Git on `PATH` for `run --context`. On Windows, a `git.exe` in the
+  current folder ran instead.
+- List the newest runs first in `runs`, `Store.list_runs()` and the MCP `runs` tool,
+  so that the first page of 100 holds the latest ones. `--oldest-first`, or
+  `oldest_first=True` in Python, gives the earlier order. Use it with `--after` to
+  follow new runs.
+
 ## 0.10.0 - 2026-12-18
 
 - Compare any two finished attempts with `compare RUN_A RUN_B`, Python

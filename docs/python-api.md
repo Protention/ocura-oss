@@ -194,6 +194,10 @@ Run one trusted local command and record terminal evidence.
 A `StoreError` for invalid parameter data or an operating-system failure is also a
 `ValidationError` or `OSError`, the type `run()` raised for it before.
 
+With `mirror=True`, `run()` can also raise it once the command has ended. If a log could
+not be written in full, its `execution` is `unknown`, and `recover()` records the run. If
+only showing the output failed, it is `recorded`. The command ran to its end either way.
+
 If observations are requested on a schema 3 ledger, `run` raises `StoreError` before
 creating a child or launching the workload. Use `observe=False` to keep working
 with an older reader. See [recovery across releases](state-and-verification.md#earlier-releases).
@@ -230,7 +234,7 @@ execution failure can leave the child pathway in place, even with no run recorde
 imply that no child was created. Repeating the combined call creates another
 child; no automatic retry occurs. See [recovery guidance](automation.md#handle-uncertain-execution-without-duplicate-work).
 
-The child runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. With `observe=True`, mapped environment values can enter the record even if `capture=False`.
+The child runs with `shell=False` and the project root as its working directory. A bare program name is [looked up on `PATH`](cli.md#run). The child inherits the invoking process environment. With `observe=True`, mapped environment values can enter the record even if `capture=False`.
 
 Stdout and stderr are stored separately under `.ocura-oss/logs/` by default. With `capture=False`, the record has `output_capture` set to `OutputCapture.NONE` and `None` in its six log fields. `mirror=True` still streams the output. With `minimal=True`, both capture and mirroring are disabled, even if requested.
 
@@ -839,7 +843,7 @@ anything.
 store.list_runs(
     *, pathway_id: str | None = None, outcome: Outcome | None = None,
     after: str | None = None, limit: int | None = 100, tag: str | None = None,
-    observed: Iterable[str | ObservedFilter] = (),
+    observed: Iterable[str | ObservedFilter] = (), oldest_first: bool = False,
 ) -> RunPage
 store.inspect_run(run_id: str) -> RunInspection
 ```
@@ -866,7 +870,8 @@ Each `ListedRun` holds `branch_point_id: str`,
 types live in `ocura_oss.store`. Their `to_dict()` methods include verification scope. `RunInspection.to_dict(include_command=True)`
 includes command arguments, which are omitted by default.
 
-Listing orders runs by branch point timestamp and ID, checks every scanned branch point record,
+Listing puts the newest run first, by branch point timestamp and ID; `oldest_first=True`
+reverses that. It checks every scanned branch point record,
 retains earlier failures, and keeps at most `limit + 1` candidates; `limit=None`
 returns every match from one scan. *after* is a branch point ID, normally a page's
 `next_after`. Inspection validates one selected run and its lineage and scans for

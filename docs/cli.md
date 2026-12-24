@@ -264,6 +264,8 @@ a variation before executing it.
 
 The command runs with `shell=False` in the project root and inherits the invoking process environment. The recorder skips `ocura-oss.toml` unless you request `--observe`.
 
+A bare program name is looked up on `PATH`, so `python` is the active virtual environment's. `uvx ocura-oss` puts its own environment first there; name the Python you want by its path instead. On Windows, a name can also stand for a `.bat` or `.cmd` file, as `npm` does. Windows runs such a file through `cmd.exe`, which gives characters such as `&` and `%` in its arguments a meaning.
+
 `--minimal` records identifiers, timing, status and one masked placeholder per token. It turns off output streaming and recording. It rejects labels, child branches, other pathways, substitution, context and observations. It cannot limit what the program does with its arguments or environment.
 
 With `--observe`, review all [sources](state-and-verification.md#observed-values) first. A missing, empty or unmatched mapping stops the run before launch. Mapping requires [schema 4](state-and-verification.md#earlier-releases). The JSON result reports `observation_counts` with `recorded` and `unavailable`. Read `show RUN_ID --json` to access `run.observed`. A connected MCP client can retrieve those values.
@@ -295,13 +297,13 @@ One run produces:
 - one stdout log and one stderr log, unless `--no-capture` or `--minimal` is present
 - one branchable terminal branch point
 
-The attempt is journaled under `.ocura-oss/attempts/` before the command launches, and that entry is removed once the run record and branch point are written.
+The attempt is journaled under `.ocura-oss/attempts/` before the command launches, and that entry is removed once the run record and branch point are written. If a log cannot be written in full, as on a full disk, the command still runs to its end, but `run` exits with status 2 and leaves the attempt for [`recover`](#recover). With `--quiet` or `--json` the command writes its logs itself, and gets such an error itself.
 
 A passing command records `passed`. A nonzero return code records `failed`. A launch error records `launch_failed`. The first Ctrl+C stops the command and records `interrupted`, retaining any captured output. A request to stop the `run` process does the same (`SIGTERM` or `SIGHUP` on Linux and macOS, Ctrl+Break on Windows). A second Ctrl+C or a killed `run` process leaves the attempt unfinished until [`recover`](#recover) closes it as `abandoned`. The operating system ends the command on Windows and Linux. On macOS the command keeps running. See [when the recorder stops](state-and-verification.md#when-the-recorder-stops).
 
 #### Text output
 
-The final text summary includes run, branch point and pathway IDs, outcome, duration, log paths, and the return code or launch category when available. Without logs it states `output: not captured`. With `--observe` it shows how many values were recorded and how many were unavailable. Use `show RUN_ID` to inspect details privately.
+The final text summary includes run, branch point and pathway IDs, outcome, duration, log paths, and the return code or launch category when available. Without logs it states `output: not captured`. With `--observe` it shows how many values were recorded and how many were unavailable. Use `show RUN_ID` to inspect details privately. If showing the command's output fails, as on a full disk, `run` says so and exits with status 2, with the run and its logs recorded.
 
 The run summary prints each log's current file. The run record keeps the logical
 path, which never changes; compressed physical storage appends `.gz`. Use `logs ID`
@@ -487,17 +489,18 @@ temporary disk headroom. See [log compression](autocompression.md).
 
 ```text
 ocura-oss runs [--pathway ID] [--outcome OUTCOME] [--tag TAG] [--observed KEY=VALUE]... [--after ID]
-               [--limit N | --all] [--json] [--root PATH]
+               [--oldest-first] [--limit N | --all] [--json] [--root PATH]
 ocura-oss show ID [--command] [--json] [--root PATH]
 ```
 
-`runs` lists finalized runs by terminal record timestamp, then ID, including earlier
-failed attempts on a pathway. Each entry carries the run record ID and the `branch_point_id`
+`runs` lists finalized runs, newest first, by terminal record timestamp, then ID, including
+earlier failed attempts on a pathway. Each entry carries the run record ID and the `branch_point_id`
 to pass to `branch --from`. `--limit` defaults to 100 and accepts 1 through 1000;
 `--all` returns every match instead. `--pathway` selects one pathway; `--outcome`
 accepts the recorded outcomes listed under `run`. `--tag` selects the runs carrying
 one [tag](#note-and-tag). `--after` resumes strictly after
-a branch point, normally the previous page's `next_after`.
+a branch point, normally the previous page's `next_after`. `--oldest-first` reverses
+the order, so that `--after` gives the runs that finished since.
 
 `--observed` keeps the runs whose [observed values](state-and-verification.md#observed-values)
 match. Repeat it to require several:
@@ -550,11 +553,15 @@ opens only the records it returns plus any whose files are new or changed. With 
 index off or unavailable, each page scans the branch point records once, and every
 one must validate, even when filters exclude it. `verify` still checks every record.
 
-Each page reads the clock and counts unfinished attempts before it scans, and
+A walk through the pages lists every run that had finished when it began. To see one
+that finishes later, start again from the first page. `unfinished_attempts` counts the
+runs still unfinished when a page was read, and `attempts` lists them.
+
+To follow a ledger as it grows, use `--oldest-first` and resume after the last run you
+saw. Such a page reads the clock and counts unfinished attempts before it scans, and
 lists only runs that finished before then; a run stamped with that same clock
 reading waits for a later page. A run still unfinished at that moment can finish
-behind the page's cursor, where `--after` will not return it.
-`unfinished_attempts` counts those runs, and `attempts` lists them. A walk in which
+behind the page's cursor, where `--after` will not return it. A walk in which
 every page reports `unfinished_attempts: 0` lists every run that finished before
 its last page. Otherwise, list again once they finish or `recover` closes them.
 This relies on the system clock not stepping backward.
@@ -1114,8 +1121,13 @@ the client may launch, and may be repeated:
 The client can then run `python train.py --lr 3e-4`, but not `python other.py`. The words
 must match exactly, and any arguments may follow them. Quote a word that contains
 spaces; a backslash is an ordinary character. On Windows, the command cannot be a
-`.bat` or `.cmd` file, because Windows can run its arguments as commands. Name the
-program it starts instead. The server adds three tools:
+`.bat` or `.cmd` file, or a name such as `npm` that stands for one, because Windows can
+run its arguments as commands. Name the program it starts instead.
+
+The server looks a program up on its own `PATH`, which need not include your virtual
+environment. To be sure which Python runs, give its full path.
+
+The server adds three tools:
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
