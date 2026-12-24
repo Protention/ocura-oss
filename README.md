@@ -289,6 +289,7 @@ machine.
 - [State and verification](https://github.com/Protention/ocura-oss/blob/main/docs/state-and-verification.md): records and checks
 - [Log compression](https://github.com/Protention/ocura-oss/blob/main/docs/autocompression.md): opt-in gzip storage, verified reading, fingerprints, and compatibility
 - [Examples](https://github.com/Protention/ocura-oss/blob/main/docs/use-cases.md): the primary walkthrough and demonstrations on `examples/0.10`
+- [Known issues](https://github.com/Protention/ocura-oss/blob/main/docs/known-issues.md): open bugs in the current release, and how to avoid them
 - [Migration tool](https://github.com/Protention/ocura-oss/blob/main/tools/migrations/README.md): optional import of 0.4 ledgers, downloaded separately
 
 The documentation for the published release is at [protention.dev](https://protention.dev/).
@@ -329,5 +330,6 @@ Ocura OSS is research software under the [Apache License 2.0](https://github.com
 Versions 0.5.0 and earlier were released under MPL-2.0. The 0.x interface and record
 format may change before 1.0, and there is no production support commitment.
 
-Bug reports and focused pull requests are welcome. See [Contributing](https://github.com/Protention/ocura-oss/blob/main/CONTRIBUTING.md)
+Bug reports and focused pull requests are welcome. See the [known issues](https://github.com/Protention/ocura-oss/blob/main/docs/known-issues.md),
+[Contributing](https://github.com/Protention/ocura-oss/blob/main/CONTRIBUTING.md)
 and the [security policy](https://github.com/Protention/ocura-oss/blob/main/SECURITY.md).
