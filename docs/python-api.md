@@ -1,6 +1,6 @@
 # Python API reference
 
-Version 0.10.0.
+Version 0.11.0.
 
 Version 0.7 adds opt-in compression, storage metadata, and conversion
 methods. See [log compression](autocompression.md).
@@ -29,7 +29,7 @@ Declared parameter mappings require nonempty string values. Keys must begin with
 
 Identifier parameters take full identifiers. The shortened identifiers that the CLI accepts are expanded by [`Store.resolve_id`](#storeresolve_id).
 
-Use these operations from a script or an AI agent inside its existing execution environment. The [automation guide](automation.md) describes caller responsibilities; the [training example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md) on the separate `examples/0.10` branch supplies PyTorch/JAX workloads with an optional local Ray executor.
+Use these operations from a script or an AI agent inside its existing execution environment. The [automation guide](automation.md) describes caller responsibilities; the [training example](https://github.com/Protention/ocura-oss/blob/examples/0.11/examples/autoregressive/README.md) on the separate `examples/0.11` branch supplies PyTorch/JAX workloads with an optional local Ray executor.
 
 ## Workflow example
 
@@ -850,7 +850,7 @@ store.inspect_run(run_id: str) -> RunInspection
 
 `RunPage` contains `runs: tuple[ListedRun, ...]`, `next_after: str | None`,
 `unfinished_attempts: int` and `newer_runs: int` (runs that need a later reader).
-Each page also gives two counts across the query. `unmapped: int` counts runs
+Each page also gives two counts across finished runs in the query. `unmapped: int` counts runs
 missing a requested mapping. `unobserved: int` counts runs with all the mappings
 but at least one missing value. Other filters and known mismatches exclude
 runs from both counts. `observed` takes the filters
@@ -863,12 +863,12 @@ on this page**. A typed and an untyped reading count as different here.
 `to_dict()` omits each empty tuple and converts nonempty tuples to lists.
 Use `limit=None` without a cursor to check all returned matches together.
 
-Each `ListedRun` holds `branch_point_id: str`,
-`run: RunSummary`, and the run's `tags: tuple[str, ...]`. `RunInspection` contains
+Each `ListedRun` holds `branch_point_id: str`, `run: RunSummary`, the run's
+`tags: tuple[str, ...]` and its recorded `command: tuple[str, ...]`. `RunInspection` contains
 `record: RunRecord`, `pathway: Pathway`, `branch_point: BranchPoint | None`,
 `children: tuple[Pathway, ...]`, and `note: Note | None`. These result
-types live in `ocura_oss.store`. Their `to_dict()` methods include verification scope. `RunInspection.to_dict(include_command=True)`
-includes command arguments, which are omitted by default.
+types live in `ocura_oss.store`. Their `to_dict()` methods include verification scope.
+`to_dict(include_command=True)` includes command arguments, which are omitted by default.
 
 Listing puts the newest run first, by branch point timestamp and ID; `oldest_first=True`
 reverses that. It checks every scanned branch point record,
@@ -928,7 +928,7 @@ store.has_terminal_evidence(
 ) -> bool
 ```
 
-Return whether any listed run records the supplied pathway ID.
+Return whether the pathway has a finished run.
 
 #### Parameters
 
@@ -938,13 +938,13 @@ Return whether any listed run records the supplied pathway ID.
 
 #### Returns
 
-`True` when at least one run record names the pathway, otherwise `False`.
+`True` when a run on the pathway has a matching terminal branch point, otherwise `False`.
 
 #### Raises
 
-`StoreError` if run record listing fails.
+`StoreError` if listing runs or branch points fails.
 
-The result reflects run record membership only. Pathway loading and log verification are separate operations.
+Pathway loading and log verification are separate operations.
 
 ### `Store.resolve_log_path`
 
@@ -1714,13 +1714,13 @@ give `StreamDelta(0, 0, False)`. `to_dict()` returns the three fields and
 | `parameters`, `observed` | Mappings of categories to tuples of names as in the [two-run view](cli.md#two-specific-runs). `observed` is `None` without mappings |
 | `command` | `CommandDelta` with token differences, or `None` if either run masked arguments. No child-specific label check |
 | `context` | Full `ContextDelta`. The existing `source` and `child` fields here mean left and right |
-| `changed_context` | Tuple of changed fact names with file paths grouped as `files` |
-| `unknown_context` | Tuple of one-sided fact names when both runs recorded context, with the same grouping |
+| `changed_context` | Tuple of changed fact names, such as `file:data.csv` |
+| `unknown_context` | Tuple of one-sided fact names when both runs recorded context |
 | `output` | Mapping from `stdout` and `stderr` to `StreamDelta` |
 
 `to_dict(*, include_command=False)` returns the [two-run JSON view](cli.md#two-specific-runs).
-Use this method for a summary. The Python objects themselves can hold file names,
-context values and command tokens.
+Use this method for a summary. The Python objects themselves can hold context
+values and command tokens.
 
 ### `ocura_oss.ChildComparison`
 
@@ -1990,7 +1990,7 @@ The destination is retained when it was created before the failure.
 ocura_oss.__version__: str
 ```
 
-Installed package version. This release reports `"0.10.0"`.
+Installed package version. This release reports `"0.11.0"`.
 
 ## Typing
 

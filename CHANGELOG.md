@@ -2,15 +2,51 @@
 
 This file records user-visible changes to Ocura OSS.
 
-## Unreleased
+## 0.11.0 - 2026-12-29
 
+The record format is unchanged, so 0.9.0 and 0.10.0 can keep using the same ledger. The
+[known issues](https://github.com/Protention/ocura-oss/blob/main/docs/known-issues.md)
+list the bugs that are still open, and what to check in runs recorded by earlier releases.
+
+### Changed behaviour
+
+Check scripts that page through runs, read run IDs or compare files.
+
+- List the newest runs first in `runs` and `Store.list_runs()` so the first page of
+  100 holds the latest ones. Use `--oldest-first` or `oldest_first=True` in Python to
+  keep following new runs from a saved cursor. MCP keeps the 0.10 order. Pass
+  `"newest_first": true` on every call to browse backwards.
+- Print the lines that `run` adds on stderr, so that stdout holds only what the command
+  printed. `ocura-oss run -- COMMAND | tail` now shows the command's last lines. The summary
+  after a run normally has three lines. It points to stderr when
+  the command failed and wrote there. `show` has the pathway and log paths that the
+  summary no longer prints. Scripts that read IDs from it should use `--json`.
+- Name the changed files in `compare RUN_A RUN_B`, as `compare --from` does. Before, this
+  view said only that files changed. In JSON, `context.changed` now lists entries
+  such as `file:settings.json` in place of `files`. Check paths before sharing.
+
+### Fixed
+
+- Report the result of a slow pre-launch check in MCP. A refusal could return
+  `running` without an ID. A command that finished could also appear to have an
+  unknown outcome when `PYTHONIOENCODING` selected UTF-16 or UTF-32.
+- Leave a run for `recover` if reading its output fails or times out. Recovered logs
+  may be incomplete.
+- Resolve relative program paths and `PATH` entries from the project root. Reject an
+  empty `--pathway` before launch.
+- Report incomplete exports and preserve the command status when a JSON reader closes.
+  Escape characters the destination code page cannot represent in text reports.
+- Require a terminal point for the newest child run in `compare --from`. Exclude
+  unfinished runs from pathway evidence and missing observation counts.
 - Keep a run's logs complete when what reads its output is slow, as a pager can be. Before,
   the last output could be missing from the log while the run was recorded as complete, and
-  `run` could crash as it ended. If showing the output fails, as on a full disk, `run` now
-  reports it once the run is recorded, and so does Python's `run(mirror=True)`.
-- Never record a run as complete when a log could not be written in full, as on a full disk.
-  The command now runs to its end, and the attempt is left for `recover`. Before, `run` cut
-  off the command's output, and could record a failure that the command would not have had.
+  `run` could crash as it ended. Every earlier release has this fault, and `verify` cannot
+  point out the runs it affected.
+- Let a command run to its end when `run` shows its output and a log cannot be written in
+  full, as on a full disk. The attempt is then left for `recover`. Before, `run` cut off
+  the command's output, and could record a failure that the command would not have had.
+- Finish short writes to a custom display stream. When display fails, `run` exits
+  with status 2 and Python's `run(mirror=True)` raises `StoreError` after recording.
 - Find a command's program on `PATH` on every platform. `ocura-oss run -- python` now
   runs the active virtual environment's Python on Windows too. Before, it ran the base
   Python that the environment was made from. A name that stands for a batch file, such
@@ -18,10 +54,14 @@ This file records user-visible changes to Ocura OSS.
   `npm.cmd`.
 - Start only the Git on `PATH` for `run --context`. On Windows, a `git.exe` in the
   current folder ran instead.
-- List the newest runs first in `runs`, `Store.list_runs()` and the MCP `runs` tool,
-  so that the first page of 100 holds the latest ones. `--oldest-first`, or
-  `oldest_first=True` in Python, gives the earlier order. Use it with `--after` to
-  follow new runs.
+- Let a reader stop early, as `head` does, without changing the exit status of `run` or
+  `runs`. Before, a reader that had already gone could keep `run` from starting the command.
+
+### Added
+
+- Add `runs --command`, and `command` in the MCP `runs` tool, to list what each run ran.
+  In Python, a `ListedRun` has its `command`, and `to_dict(include_command=True)` includes
+  it.
 
 ## 0.10.0 - 2026-12-18
 

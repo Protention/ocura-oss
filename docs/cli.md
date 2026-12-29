@@ -1,6 +1,6 @@
 # Command-line reference
 
-Version 0.10.0.
+Version 0.11.0.
 
 Version 0.7 adds opt-in compression and the `logs`, `compress`, and
 `decompress` commands. See [log compression](autocompression.md).
@@ -303,12 +303,35 @@ A passing command records `passed`. A nonzero return code records `failed`. A la
 
 #### Text output
 
-The final text summary includes run, branch point and pathway IDs, outcome, duration, log paths, and the return code or launch category when available. Without logs it states `output: not captured`. With `--observe` it shows how many values were recorded and how many were unavailable. Use `show RUN_ID` to inspect details privately. If showing the command's output fails, as on a full disk, `run` says so and exits with status 2, with the run and its logs recorded.
+Ocura OSS writes its own lines to stderr. Stdout holds only what the command
+printed, so a recorded command still works in a pipe, as in
+`ocura-oss run -- python list.py | head`. A reader that stops early, as `head` does,
+stops neither the command nor the recording. A slow one, such as a pager, can hold up the
+command, as in any pipe, but its logs stay complete. In PowerShell, except version 7 on
+Windows, `Select-Object -First` ends the program itself, which leaves the attempt to
+[`recover`](#recover). If showing the output fails, as on a full disk, `run` says so and
+exits with status 2, with the run and its logs recorded. After a failure of the command,
+the lines end like this:
 
-The run summary prints each log's current file. The run record keeps the logical
-path, which never changes; compressed physical storage appends `.gz`. Use `logs ID`
-to read either representation or `logs ID --info` to find its current backing path.
-The text summary includes a read command.
+```text
+run: failed 0.413377s  exit 1  run-2bbd802c3adc40668bfddb89b5dd84e2
+branch point: branch-point-9d41c07e5b8a4f3c86e2ab170f5d3c64
+read: ocura-oss logs run-2bbd802c3adc40668bfddb89b5dd84e2 --stream stderr
+```
+
+The last line names the stream to read, and repeats `--root` if you used it. The stream
+is stderr when the command failed and wrote to it, or wrote nowhere else. The line is
+`output: none` when nothing was printed, `output: not captured` without logs, and
+`launch error: CATEGORY` when the command did not start. With `--observe`, another line
+counts the values that were recorded and those that were unavailable. Use `show RUN_ID`
+to inspect them privately, and for the pathway and each log's current file.
+
+The run record keeps a log's logical path, which never changes; compressed physical
+storage appends `.gz`. Use `logs ID` to read either representation or
+`logs ID --info` to find its current backing path.
+
+Windows PowerShell 5.1 turns each stderr line into an error record under `2>&1`, for
+any program. In a script there, use `--json` instead.
 
 #### JSON output
 
@@ -328,11 +351,11 @@ The text summary includes a read command.
 | `log_files` | object | Each captured stream's current file: the recorded path, plus `.gz` when stored as gzip; empty without capture or when lookup fails |
 | `storage_warnings` | array of strings, optional | Post-finalization compression errors or stop requests, or log-file lookup errors, present only when nonempty; also printed on stderr |
 
-If log-file lookup fails, `run` preserves the recorded result, IDs, and exit status,
-returns empty `log_files`, and reports a storage warning. Text output marks the
-current log files as unavailable; the recorded logical paths remain in JSON.
+If log-file lookup fails, `run --json` preserves the recorded result, IDs, and exit
+status, returns empty `log_files`, and reports a storage warning. The recorded
+logical paths remain in the result.
 
-Use returned IDs to continue the [automated workflow](automation.md). The [training example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md) provides an executable client on the separate `examples/0.10` branch.
+Use returned IDs to continue the [automated workflow](automation.md). The [training example](https://github.com/Protention/ocura-oss/blob/examples/0.11/examples/autoregressive/README.md) provides an executable client on the separate `examples/0.11` branch.
 
 #### Exit status
 
@@ -489,7 +512,7 @@ temporary disk headroom. See [log compression](autocompression.md).
 
 ```text
 ocura-oss runs [--pathway ID] [--outcome OUTCOME] [--tag TAG] [--observed KEY=VALUE]... [--after ID]
-               [--oldest-first] [--limit N | --all] [--json] [--root PATH]
+               [--oldest-first] [--limit N | --all] [--command] [--json] [--root PATH]
 ocura-oss show ID [--command] [--json] [--root PATH]
 ```
 
@@ -500,7 +523,9 @@ to pass to `branch --from`. `--limit` defaults to 100 and accepts 1 through 1000
 accepts the recorded outcomes listed under `run`. `--tag` selects the runs carrying
 one [tag](#note-and-tag). `--after` resumes strictly after
 a branch point, normally the previous page's `next_after`. `--oldest-first` reverses
-the order, so that `--after` gives the runs that finished since.
+the order, so that `--after` gives the runs that finished since. `--command` adds the
+command each run recorded, which is left out otherwise. It ends the run's line, so
+`ocura-oss runs --all --command | grep train.py` finds the runs of one script.
 
 `--observed` keeps the runs whose [observed values](state-and-verification.md#observed-values)
 match. Repeat it to require several:
@@ -516,7 +541,7 @@ match. Repeat it to require several:
 A value is compared as a number whenever its text is one, whatever its type.
 Leading zeros in `0012` keep it as text. Every requested value must be known
 and match. Two counts explain missing evidence across the full query, repeated
-on each page. A known mismatch or another filter excludes a run from both.
+on each page. Both exclude unfinished runs, known mismatches and runs excluded by other filters.
 
 - `unmapped` counts runs with no mapping for at least one requested key. These
   may include older runs and runs recorded with `--no-observe`.
@@ -539,8 +564,8 @@ consistent readings but differ from one another. Inspect the records privately
 with `show ID --json` and keep distinct keys such as `requested_batch` and
 `applied_batch` when the readings serve different purposes.
 
-JSON contains `runs` (the run summaries used by `compare`, plus `branch_point_id` and
-the run's `tags`),
+JSON contains `runs` (the run summaries used by `compare`, plus `branch_point_id`,
+the run's `tags` and, with `--command`, its `command`),
 `next_after` (the last returned branch point ID when more matches exist, otherwise
 null), `unfinished_attempts`, `newer_runs`, `unobserved`, `unmapped`, and
 `verification: {"scope": "records", "logs_checked": 0}`. `newer_runs` counts runs
@@ -645,7 +670,7 @@ Each entry contains:
 | `created_at` | string | UTC ISO 8601 timestamp |
 | `reason` | string | Branch reason; `default pathway` for the default pathway |
 | `parameters` | object | Effective declared pathway parameters |
-| `has_terminal_evidence` | boolean | Whether any run record is recorded on the pathway |
+| `has_terminal_evidence` | boolean | Whether any run on the pathway has a matching terminal point |
 
 JSON mode returns `{"pathways": [...]}`.
 
@@ -775,15 +800,15 @@ or `state` field.
 | `parameters` | Lists of label names grouped by `changed`, `unchanged`, `left_only` and `right_only` |
 | `command` | `masked` and `changed`. When either side masked an argument, `changed` is null and tokens are withheld even with `--command`. Otherwise that flag adds `changes` with `left` and `right` token arrays |
 | `observed` | Lists of names grouped by `changed`, `unchanged`, `unknown`, `remapped`, `left_mismatch` and `right_mismatch`. A mismatch means a label disagrees with that run's observation. Null when neither run has a mapping |
-| `context` | `left_recorded`, `right_recorded`, `both_dirty` and two lists of fact names. When both runs recorded context, `changed` names differing facts present on both sides and `unknown` names facts present on only one side. File names are grouped as `files` in each list |
+| `context` | `left_recorded`, `right_recorded`, `both_dirty` and two lists of fact names. When both runs recorded context, `changed` names differing facts present on both sides and `unknown` names facts present on only one side. A file is named by its path, as in `file:data.csv` |
 | `output` | Verified stream comparisons as described below |
 
 A key in both `unchanged` and `remapped` has the same recorded value from
 different sources. The text view says `batch (same value, different source)`
 for a key named `batch`. Check both lists before treating readings as equivalent.
 
-This view leaves out label and observation values, file paths, branch reasons,
-notes and log contents. Names and IDs are still visible. Use `show RUN_ID --json`
+This view leaves out label and observation values, branch reasons, notes and log
+contents. Names, file paths and IDs are still visible. Use `show RUN_ID --json`
 for values and `logs RUN_ID --stream stderr --tail 10` for a verified excerpt.
 
 #### Captured output
@@ -1081,10 +1106,12 @@ until the client closes stdin. Most clients take an entry like this one:
 ```
 
 Each tool runs the command of the same name and returns what it prints with `--json`.
+The `runs` tool keeps the 0.10 order, oldest first, so a client can resume from its
+saved cursor. Pass `"newest_first": true` on every call to use the CLI's default order.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `runs` | `pathway`, `outcome`, `tag`, `observed` (a list), `after`, `limit` | The [`runs`](#runs-and-show) page |
+| `runs` | `pathway`, `outcome`, `tag`, `observed` (a list), `after`, `newest_first`, `limit`, `command` | The [`runs`](#runs-and-show) page |
 | `show` | `run`, `command` | One run, as [`show`](#runs-and-show) |
 | `logs` | `run`, `stream`, `tail`, `search` | Text from one verified log |
 | `compare` | `runs` (array of two run IDs) or `from` (branch point), `command` | The [`compare`](#compare) result for that selection |
@@ -1134,6 +1161,10 @@ The server adds three tools:
 | `run` | `command` (array), `from`, `reason`, `pathway`, `param` (a list), `substitute`, `observe`, `context` | The [`run`](#run) result, or the run's IDs and `"state": "running"` after 10 seconds |
 | `wait` | `run`, `seconds` (0 to 50, default 50) | The same, for a run this server started |
 | `stop` | `run` | The result of the stopped run, recorded as `interrupted`, or `"state": "stopping"` if saving its output takes longer than 15 seconds |
+
+If a check before launch takes longer than ten seconds, `run` waits for the run IDs
+or the check's result. A refusal reports `execution: "not_started"`. A `running`
+reply includes a run ID you can pass to `wait` or `stop`.
 
 A command that fails is a result, so it does not set `isError`. Until a run finishes,
 `attempts` lists it, and `show` and `logs` cannot read it. Runs still going when the
@@ -1244,7 +1275,7 @@ Such a value is what the command reported, and the record names its source, such
 `env:HW_CPUS`. It describes the machine, not what the run used: a job limited to 2 of 8
 processors still records 8.
 
-On the `examples/0.10` branch, the [research commands example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/ext_research/README.md) is an
+On the `examples/0.11` branch, the [research commands example](https://github.com/Protention/ocura-oss/blob/examples/0.11/examples/ext_research/README.md) is an
 installable package with a `hardware` command like this one and a `table` command
 that writes recorded runs as Markdown or CSV.
 
