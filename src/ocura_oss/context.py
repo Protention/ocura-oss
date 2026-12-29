@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -92,9 +91,9 @@ def _git(root: Path, *arguments: str) -> bytes | None:
     Git prints paths in the repository's own encoding, which need not be one
     this platform's default codec can decode, so the output stays bytes.
     """
-    program = find_program("git")
-    if sys.platform == "win32" and program == "git":
-        return None  # Not on PATH. Windows would run one from the current folder instead.
+    program = find_program("git", root)
+    if program is None:
+        return None
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, shell=False
             [program, *arguments],

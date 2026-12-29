@@ -86,6 +86,7 @@ class StructuredErrorTests(unittest.TestCase):
         for arguments in (
             [],
             ["--"],
+            ["--pathway=", "--", sys.executable, "-c", "pass"],
             ["--param", "invalid", "--", sys.executable, "-c", "pass"],
             ["--param", "x=1", "--param", "x=2", "--", sys.executable, "-c", "pass"],
         ):

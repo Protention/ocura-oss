@@ -268,6 +268,13 @@ class CommandLineTests(CaptureControlTestCase):
         self.assertEqual(process.returncode, 0)
         self.assertEqual(len(self.store.list_run_records()), 1)
 
+    def test_a_closed_json_reader_preserves_the_command_failure(self):
+        args = [sys.executable, "-m", "ocura_oss", "run", "--root", str(self.root), "--json", "--"]
+        args.extend([sys.executable, "-c", "raise SystemExit(7)"])
+        with subprocess.Popen(args, stdout=subprocess.PIPE) as process:
+            process.stdout.close()
+        self.assertEqual(process.returncode, 1)
+
     def test_a_reader_of_a_list_of_runs_may_stop_early(self):
         class Closed(io.StringIO):
             def write(self, text):

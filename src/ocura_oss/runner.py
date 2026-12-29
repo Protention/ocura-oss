@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
 import io
 import math
 import os
@@ -489,6 +490,12 @@ class _Pump:
         """Log what is left. A program that the command left running can hold this up."""
         self.start()
         _poll(lambda: self._logged, time.monotonic() + _STOP_TIMEOUT)
+        if not self._logged:
+            self._fail_log(TimeoutError(errno.ETIMEDOUT, "timed out draining command output"))
+
+    def _fail_log(self, exc: OSError | ValueError) -> None:
+        if self._sink is not None and self.log_failure is None:
+            self.log_failure = exc if isinstance(exc, OSError) else OSError(errno.EIO, str(exc))
 
     def has_shown_all(self) -> bool:
         return not self._unshown and not self._showing.locked()
@@ -497,30 +504,34 @@ class _Pump:
         # Only a program that the command left running can fill this up.
         while len(self._unshown) < 1000:
             with self._reading:
+                if self._logged:  # The other reader already reached EOF.
+                    return
                 try:
                     # This returns what the command has written so far. ``source.read``
                     # would hold it back until a whole chunk had arrived or it had exited.
                     chunk = os.read(self._source.fileno(), _PUMP_CHUNK)
-                    self._log(chunk)
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
+                    self._fail_log(exc)
                     chunk = b""
                 if not chunk:
                     self._logged = True
                     with contextlib.suppress(OSError, ValueError):
                         self._source.close()
                     return
+                self._log(chunk)
                 self._unshown.append(chunk)
             self._show()
 
     def _log(self, chunk: bytes) -> None:
-        if self._sink is None:
+        if self._sink is None or self.log_failure is not None:
             return
         try:
-            self._sink.write(chunk)
+            if self._sink.write(chunk) != len(chunk):
+                raise OSError(errno.EIO, "short log write")
             self._sink.flush()
-        except OSError as exc:  # Such as a full disk. The command goes on without its log.
-            self.log_failure = exc
-            with contextlib.suppress(OSError):
+        except (OSError, ValueError) as exc:  # The command goes on without its log.
+            self._fail_log(exc)
+            with contextlib.suppress(OSError, ValueError):
                 self._sink.close()  # Or what it still holds would fail again later.
             self._sink = None
 
@@ -539,7 +550,10 @@ class _Pump:
                 sent = self._echo.write(chunk)
                 if not self.unbuffered:
                     self._echo.flush()
-                    break
+                    if sent is None:  # Some custom streams do not report a count.
+                        break
+                if sent == 0:
+                    raise OSError(errno.EIO, "display accepted no bytes")
                 if sent is None:  # It is full, and set not to wait.
                     time.sleep(0.01)
                 chunk = chunk[sent or 0 :]

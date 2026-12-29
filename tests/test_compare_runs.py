@@ -247,7 +247,9 @@ class CompareRunsTests(unittest.TestCase):
         self.invoke(expected=2)
 
     def test_unfinished_duplicate_and_inconsistent_terminal_points_are_rejected(self):
-        left, right = self.record(), self.record()
+        left = self.record()
+        child = branch(left.branch_point.id, reason="child", root=self.root)
+        right = self.record(pathway_id=child.id)
         ids = left.record.id, right.record.id
         point = right.branch_point
         path = self.store.branch_points_dir / f"{point.id}.json"
@@ -260,6 +262,13 @@ class CompareRunsTests(unittest.TestCase):
         path.unlink()
         with self.assertRaisesRegex(StoreError, "no terminal branch point"):
             compare_runs(*ids, root=self.root)
+        with self.assertRaisesRegex(StoreError, "no terminal branch point"):
+            compare(left.branch_point.id, root=self.root)
+        self.assertFalse(self.store.has_terminal_evidence(child.id))
+        for mode in ("on", "off"):
+            self.store.set_setting("index", mode)
+            page = self.store.list_runs(observed=["x=8"])
+            self.assertEqual(page.unmapped, 1)  # Only the parent is finished.
         self.store._save_branch_point(replace(point, outcome=model.Outcome.FAILED))
         with self.assertRaisesRegex(StoreError, "outcome disagrees"):
             compare_runs(*ids, root=self.root)

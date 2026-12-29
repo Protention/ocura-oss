@@ -22,8 +22,10 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
+
+from ocura_oss import observe
 
 _STOP_SIGNALS = tuple(
     getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name)
@@ -32,19 +34,29 @@ _STOP_SIGNALS = tuple(
 _PROGRAMS = (".com", ".exe", ".bat", ".cmd")
 
 
-def find_program(name: str) -> str:
-    """Return the file ``PATH`` gives for a bare *name* on Windows, or *name* itself.
+def find_program(
+    name: str, cwd: str | os.PathLike[str], env: Mapping[str, str] | None = None
+) -> str | None:
+    """Resolve Windows programs from the child's directory and PATH, or return None.
 
     Windows would look beside the running Python first. In a virtual environment that
     is where the base Python is, so ``python`` would not be the environment's own. It
     would also miss batch files, such as the ``npm.cmd`` that ``npm`` stands for.
     """
-    if sys.platform == "win32" and not os.path.dirname(name):
+    if sys.platform == "win32":
+        if os.path.dirname(name):
+            return os.path.join(cwd, name)
+        if env is None:
+            native = observe.environment()
+            env = os.environ if native is None else native
+        search = next((value for key, value in env.items() if key.upper() == "PATH"), "")
         names = [name] if name.lower().endswith(_PROGRAMS) else [name + end for end in _PROGRAMS]
-        for folder in filter(None, os.get_exec_path()):
-            for path in (os.path.join(folder, each) for each in names):
+        for folder in filter(None, search.split(os.pathsep)):
+            for each in names:
+                path = os.path.join(cwd, folder, each)
                 if os.path.isfile(path):
                     return path
+        return None  # Do not let Windows start a second search beside the recorder.
     return name
 
 
@@ -266,7 +278,15 @@ class Tether:
 
     def launch(self, command: Sequence[str], **options: Any) -> subprocess.Popen:
         """Launch with supervision, falling back only where it is unavailable."""
-        command = [find_program(command[0]), *command[1:]]
+        program = find_program(command[0], options.get("cwd", os.curdir), options.get("env"))
+        if program is None:
+            raise FileNotFoundError(command[0])
+        if os.name == "posix" and not os.path.dirname(program) and options.get("env") is None:
+            # Popen searches the cached PATH but inherits the native one after os.putenv.
+            native = observe.environment()
+            if native is not None and native.get("PATH") != os.environ.get("PATH"):
+                options["env"] = native
+        command = [program, *command[1:]]
         extra = self.popen_options()
         try:
             process = subprocess.Popen(command, **options, **extra)  # noqa: S603

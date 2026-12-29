@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
+import io
 import json
 import os
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, NoReturn, TextIO
+from typing import Any, BinaryIO, NoReturn, TextIO
 
 from ocura_oss import (
     __version__,
@@ -144,7 +146,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         _NOTICES[:] = _ledger_notices(args)
         for notice in _NOTICES:
             _say(f"note: {notice}")
-        return _dispatch(args, command_tail)
+        # Only built-in reports own stdout. Keep command and protocol streams intact.
+        if args.command_name in ("run", "mcp", "ext") or args.json:
+            return _dispatch(args, command_tail)
+        with _report_stream(sys.stdout) as out, contextlib.redirect_stdout(out):
+            return _dispatch(args, command_tail)
     except (StoreError, ModelError, OSError) as exc:
         error = exc if isinstance(exc, StoreError) else with_execution(exc, "not_applicable", {})
     except RecursionError:
@@ -1004,7 +1010,12 @@ def _emit_json(payload: dict) -> None:
     if _NOTICES and "error" not in payload:
         payload = {**payload, "notices": list(_NOTICES)}
     # Escaped Unicode round-trips through JSON even on legacy Windows stdout encodings.
-    print(json.dumps(payload, ensure_ascii=True, indent=2))
+    try:
+        with _reader_may_stop(), _report_stream(sys.stdout) as out:
+            print(json.dumps(payload, ensure_ascii=True, indent=2), file=out)
+    except OSError:
+        if "error" not in payload:  # Reporting a failed write can itself fail.
+            raise
 
 
 def _emit_error(error: StoreError, *, command: str | None = None) -> None:
@@ -1064,7 +1075,7 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
             pathway_id = None
         elif args.reason is not None:
             raise model.ValidationError("--reason requires --from")
-        elif args.pathway:
+        elif args.pathway is not None:
             pathway_id = state.resolve_id(args.pathway, "pathway")
         else:
             pathway_id = state.load_ledger().default_pathway_id
@@ -1077,8 +1088,8 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
     def announce(attempt: model.Attempt) -> None:
         from ocura_oss import mcp
 
-        with contextlib.suppress(OSError):  # The run goes on without its reader.
-            print(json.dumps(mcp.identify(attempt)), flush=True)
+        with contextlib.suppress(OSError), _report_stream(sys.stdout) as out:
+            print(json.dumps(mcp.identify(attempt)), file=out)
 
     if not args.json and not args.minimal:
         _say(f"recording under {state.state_dir}")
@@ -1188,7 +1199,7 @@ def _print_run(execution: runner.RunExecution, root: str | None) -> None:
 
 def _pathway_summaries(state: store.Store) -> list[model.PathwaySummary]:
     summaries = []
-    recorded_pathways = {record.pathway_id for record in state.list_run_records()}
+    recorded_pathways = state._finalized_pathways()
     for pathway in state.list_pathways():
         summaries.append(
             model.PathwaySummary(
@@ -1713,11 +1724,43 @@ def _logs(args: argparse.Namespace) -> int:
         if lines:
             search = None if args.search is None else os.fsencode(args.search)
             for number, line in logstorage.select_lines(source, search=search, tail=args.tail):
-                output.write(line if search is None else b"%d:%b" % (number, line))
+                _write_all(output, line if search is None else b"%d:%b" % (number, line))
         while chunk := source.read(1024 * 1024):
-            output.write(chunk)
+            _write_all(output, chunk)
         output.flush()
     return EXIT_OK
+
+
+def _write_all(output: BinaryIO, data: bytes) -> None:
+    remaining = memoryview(data)
+    while remaining:
+        sent = output.write(remaining)
+        if not sent:
+            raise BlockingIOError(errno.EAGAIN, "stdout accepted no data")
+        remaining = remaining[sent:]
+
+
+@contextlib.contextmanager
+def _report_stream(stream: TextIO) -> Iterator[TextIO]:
+    buffer = getattr(stream, "buffer", None)
+    raw = getattr(buffer, "raw", buffer)
+    if not isinstance(stream, io.TextIOWrapper) or type(raw) is not io.FileIO:
+        yield stream  # Console or caller-provided stream, including MCP.
+        stream.flush()
+        return
+    # A private buffer checks short writes even under -u and keeps failed
+    # flushes away from interpreter shutdown. Leave the original descriptor open.
+    stream.flush()
+    errors = "backslashreplace" if stream.errors in ("strict", "surrogateescape") else stream.errors
+    # Handle a closed reader only during close, never inside the command.
+    report = open(  # noqa: SIM115
+        stream.fileno(), "w", encoding=stream.encoding, errors=errors, closefd=False
+    )
+    try:
+        yield report
+    finally:
+        with _reader_may_stop():
+            report.close()
 
 
 @contextlib.contextmanager
@@ -1728,24 +1771,13 @@ def _reader_may_stop() -> Iterator[None]:
     except OSError as exc:
         if not reader_stopped(exc):
             raise
-        _discard(sys.stdout)
 
 
 def _say(text: str) -> None:
     """Print our own lines to stderr. Nothing fails when they cannot be read there."""
     if sys.stderr is not None:  # Without one, print() would use stdout.
-        try:
-            print(text, file=sys.stderr, flush=True)
-        except OSError:
-            _discard(sys.stderr)
-
-
-def _discard(stream: TextIO) -> None:
-    """Drop what *stream* cannot write, or the interpreter's final flush fails as well."""
-    with contextlib.suppress(OSError):
-        nowhere = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(nowhere, stream.fileno())
-        os.close(nowhere)
+        with contextlib.suppress(OSError), _report_stream(sys.stderr) as out:
+            print(text, file=out)
 
 
 def _change_log_storage(args: argparse.Namespace) -> int:

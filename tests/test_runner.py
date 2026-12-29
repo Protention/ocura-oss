@@ -98,8 +98,9 @@ class RunnerTests(unittest.TestCase):
         program = folders[1] / ("python.cmd" if windows else "python")
         program.write_text("@echo from PATH" if windows else "#!/bin/sh\necho from PATH\n")
         program.chmod(0o755)
-        path = os.pathsep.join([*map(str, folders), os.environ["PATH"]])
-        with mock.patch.dict(os.environ, {"PATH": path}):
+        path = os.pathsep.join(folder.name for folder in folders)
+        with mock.patch.dict(os.environ, {"PATH": str(self.store.root)}):
+            os.putenv("PATH", path)  # Relative to the child, and different from os.environ.
             record = runner.run_command(
                 self.store,
                 pathway_id=self.pathway.id,
@@ -108,6 +109,12 @@ class RunnerTests(unittest.TestCase):
             ).record
         self.assertEqual(self.store.read_verified_log(run_id=record.id).split(), [b"from", b"PATH"])
         self.assertEqual(record.command[0], "python")
+        if windows:
+            with (
+                mock.patch.dict(os.environ, PATH=str(folders[1])),
+                mock.patch.object(runner.observe, "environment", return_value={}),
+            ):
+                self.assertIsNone(runner.supervise.find_program("python", self.store.root))
 
     def test_every_attempt_yields_one_run_and_one_terminal_branch_point(self):
         cases = [
@@ -275,7 +282,11 @@ class RunnerTests(unittest.TestCase):
         import contextlib
         import io
 
-        console = io.BytesIO()
+        class Short(io.BytesIO):
+            def write(self, data):
+                return super().write(data[:3])
+
+        console = Short()
 
         class BufferedOut:
             def __init__(self, buf):
@@ -291,7 +302,7 @@ class RunnerTests(unittest.TestCase):
             )
         log = (self.store.root / execution.record.stdout_log).read_bytes()
         self.assertIn(b"tee-marker", log)
-        self.assertIn(b"tee-marker", console.getvalue())
+        self.assertEqual(console.getvalue(), log)
         self.assertEqual(execution.record.outcome, model.Outcome.PASSED)
 
     def test_mirror_delivers_output_while_the_command_is_still_running(self):
@@ -365,7 +376,11 @@ class RunnerTests(unittest.TestCase):
                 raise OSError(errno.ENOSPC, "No space left on device")
 
         child = "for _ in range(50): print('a line', flush=True)"
-        for stream, problem in ((Full(), "No space left"), (io.StringIO(), "string argument")):
+        for stream, problem in (
+            (Full(), "No space left"),
+            (mock.Mock(write=mock.Mock(return_value=0)), "display accepted no bytes"),
+            (io.StringIO(), "string argument"),
+        ):
             with (
                 self.subTest(problem),
                 contextlib.redirect_stdout(types.SimpleNamespace(buffer=stream)),
@@ -405,6 +420,16 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(caught.exception.execution, "unknown")
         self.assertEqual(self.store.list_run_records(), [])
         self.assertEqual(len(self.store.list_attempts()), 1)
+
+    def test_a_pipe_still_open_at_the_deadline_is_not_eof(self):
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb") as pipe:
+            pump = runner._Pump(source, io.BytesIO(), None)
+            with mock.patch.object(runner, "_STOP_TIMEOUT", 0.05):
+                pump.finish_log()
+            pipe.close()
+            runner._poll(lambda: source.closed, time.monotonic() + 5)
+            self.assertIsInstance(pump.log_failure, TimeoutError)
 
     def test_quiet_mode_keeps_output_out_of_the_console(self):
         console = io.StringIO()

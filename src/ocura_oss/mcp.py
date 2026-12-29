@@ -343,7 +343,7 @@ class Server:
             raise StoreError("--archive conflicts with --allow-run", code="invalid_input")
         self._command, self._root, self._archive = command, root, archive
         for start in allowed:
-            if problem := _batch_file(start[0]):
+            if problem := _batch_file(start[0], root):
                 raise StoreError(f"--allow-run: {problem}", code="invalid_input")
         self._allowed = [list(start) for start in allowed]
         self._tools = {**_TOOLS, **(_launch_tools(allowed) if allowed else {})}
@@ -532,7 +532,7 @@ class Server:
         if not any(command[: len(start)] == start for start in self._allowed):
             permitted = "; ".join(map(json.dumps, self._allowed))
             return _refused("invalid_input", f"the command must start with one of: {permitted}")
-        if problem := _batch_file(command[0]):  # It can have appeared since the server started.
+        if problem := _batch_file(command[0], self._root):  # It may have appeared since startup.
             return _refused("invalid_input", problem)
         options = _options({key: arguments[key] for key in arguments if key != "command"})
         argv = ["run", "--json-errors", "--announce", f"--root={self._root}", *options, "--"]
@@ -561,9 +561,9 @@ class Server:
         return found[0].stop() if action == "stop" else found[0].report(seconds)
 
 
-def _batch_file(program: str) -> str | None:
+def _batch_file(program: str, root: Path) -> str | None:
     """Say why a client may not start a Windows batch file, or return None for others."""
-    found = supervise.find_program(program)
+    found = supervise.find_program(program, root) or program
     # Windows ignores dots and spaces that end a name.
     if sys.platform != "win32" or not found.rstrip(". ").lower().endswith((".bat", ".cmd")):
         return None

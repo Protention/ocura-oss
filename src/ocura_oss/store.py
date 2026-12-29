@@ -815,7 +815,8 @@ class Store:
         if tag is not None:
             notes = self._iter_typed(self.notes_dir, "note", model.note_from_payload)
             tagged = frozenset(note.run_id for note in notes if tag in note.tags)
-        unobserved = unmapped = 0
+        unobserved: set[str] = set()
+        unmapped: set[str] = set()
         if filters:
             tagged, unobserved, unmapped = self._observed_runs(
                 filters, pathway_id, outcome, tagged, scan
@@ -832,28 +833,35 @@ class Store:
             )
 
         ahead = None if limit is None else limit + 1
+        # Missing readings are totals across all pages, including only runs with
+        # a terminal point. A newly published run record can still lack its point.
+        count_missing = bool(unobserved or unmapped)
         chosen = self._indexed_page(
-            wanted, pathway_id, outcome, low, high, ahead, tagged, oldest_first
+            wanted, pathway_id, outcome, low, high, ahead, tagged, oldest_first, count_missing
         )
         if chosen is None:
             newer_files: list[Path] = []
-            candidates = (
-                point
+            finalized: set[str] = set()
+
+            def candidates() -> Iterator[model.BranchPoint]:
                 for point in self._iter_typed(
                     self.branch_points_dir,
                     "branch_point",
                     model.branch_point_from_payload,
                     newer_files,
-                )
-                if wanted(point)
-            )
+                ):
+                    if count_missing:
+                        finalized.add(point.run_id)
+                    if wanted(point):
+                        yield point
+
             if ahead is None:
-                ordered = sorted(candidates, key=_finish_order, reverse=not oldest_first)
+                ordered = sorted(candidates(), key=_finish_order, reverse=not oldest_first)
             else:
                 pick = heapq.nsmallest if oldest_first else heapq.nlargest
-                ordered = pick(ahead, candidates, key=_finish_order)
-            chosen = ordered, len(newer_files)
-        selected, unplaced = chosen
+                ordered = pick(ahead, candidates(), key=_finish_order)
+            chosen = ordered, len(newer_files), finalized
+        selected, unplaced, finalized = chosen
         shown = selected[:limit]
         more = len(selected) > len(shown)
         validated: dict[str, object] = {}
@@ -895,8 +903,8 @@ class Store:
             next_after=shown[-1].id if more else None,
             unfinished_attempts=unfinished,
             newer_runs=newer,
-            unobserved=unobserved,
-            unmapped=unmapped,
+            unobserved=len(unobserved & finalized),
+            unmapped=len(unmapped & finalized),
             mixed_sources=tuple(sorted(mixed_sources)),
             mixed_types=tuple(sorted(mixed_types)),
         )
@@ -908,7 +916,7 @@ class Store:
         outcome: model.Outcome | None,
         among: frozenset[str] | None,
         scan: bool,
-    ) -> tuple[frozenset[str], int, int]:
+    ) -> tuple[frozenset[str], set[str], set[str]]:
         """Select matches and distinguish a missing reading from an absent mapping."""
         rows = None
         found = None if scan else self._index()
@@ -924,7 +932,8 @@ class Store:
                 (item.id, item.pathway_id, item.outcome.value, _observed(item)) for item in records
             ]
         passed: set[str] = set()
-        unobserved = unmapped = 0
+        unobserved: set[str] = set()
+        unmapped: set[str] = set()
         keys = {item.key for item in filters}
         for run_id, pathway, result, values in rows:
             if (
@@ -937,9 +946,9 @@ class Store:
             if False in states:
                 continue  # A known mismatch rules out the run regardless of missing values.
             if not keys.issubset(values):
-                unmapped += 1
+                unmapped.add(run_id)
             elif None in states:
-                unobserved += 1
+                unobserved.add(run_id)
             else:
                 passed.add(run_id)
         return frozenset(passed), unobserved, unmapped
@@ -1056,13 +1065,14 @@ class Store:
         limit: int | None,
         run_ids: frozenset[str] | None,
         oldest_first: bool,
-    ) -> tuple[list[model.BranchPoint], int] | None:
+        count_missing: bool,
+    ) -> tuple[list[model.BranchPoint], int, set[str]] | None:
         """Choose a page's branch points through the index; None means scan the records."""
         found = self._index()
         if found is None:
             return None
         try:
-            names, unplaced = found.page(
+            names, unplaced, finalized = found.page(
                 low=low,
                 high=high,
                 pathway_id=pathway_id,
@@ -1070,6 +1080,7 @@ class Store:
                 limit=limit,
                 run_ids=run_ids,
                 oldest_first=oldest_first,
+                include_finalized=count_missing,
             )
             points = [self._indexed_point(name) for name in names]
         except (index.Unavailable, NewerRecord):
@@ -1080,7 +1091,7 @@ class Store:
         if not all(map(wanted, points)) or points != ordered:
             found.discard()
             return None
-        return points, unplaced
+        return points, unplaced, finalized
 
     def _indexed_point(self, branch_point_id: str) -> model.BranchPoint:
         return self._load_structural(
@@ -1120,8 +1131,17 @@ class Store:
         return records
 
     def has_terminal_evidence(self, pathway_id: str) -> bool:
-        """Return whether a run is recorded on a pathway."""
-        return any(record.pathway_id == pathway_id for record in self.list_run_records())
+        """Return whether a run on the pathway has a matching terminal point."""
+        return pathway_id in self._finalized_pathways()
+
+    def _finalized_pathways(self) -> set[str]:
+        """Check run and point membership once for all pathways, without reading logs."""
+        runs = {run.id: (run.pathway_id, run.outcome) for run in self.list_run_records()}
+        return {
+            point.pathway_id
+            for point in self.list_branch_points()
+            if runs.get(point.run_id) == (point.pathway_id, point.outcome)
+        }
 
     def verify_run_evidence(self, record: model.RunRecord) -> None:
         """Verify one run's recorded logs.

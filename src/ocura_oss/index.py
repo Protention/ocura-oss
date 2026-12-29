@@ -60,10 +60,12 @@ class Index:
         limit: int | None,
         run_ids: frozenset[str] | None,
         oldest_first: bool,
-    ) -> tuple[list[str], int]:
+        include_finalized: bool,
+    ) -> tuple[list[str], int, set[str]]:
         """Return branch point IDs in finish order, and how many records have no place in it.
 
         They lie between *low* and *high*. *run_ids* keeps the branch points of those runs.
+        For missing-observation counts, also return finalized run IDs across all pages.
         """
         where: list[str] = ["created_at IS NOT NULL"]
         values: list[str] = []
@@ -86,10 +88,14 @@ class Index:
             (unplaced,) = connection.execute(
                 "SELECT COUNT(*) FROM points WHERE created_at IS NULL"
             ).fetchone()
-        return names, unplaced
+            finalized: set[str] = set()
+            if include_finalized:
+                placed = connection.execute("SELECT run_id FROM points WHERE run_id IS NOT NULL")
+                finalized = {run_id for (run_id,) in placed}
+        return names, unplaced, finalized
 
     def of_runs(self, run_ids: tuple[str, ...]) -> list[str]:
-        """Find all terminal point IDs for one or two runs in a single sync."""
+        """Find all terminal point IDs for the selected runs in a single sync."""
         marks = ", ".join("?" for _ in run_ids)
         with self._synced("points") as connection:
             query = f"SELECT name FROM points WHERE run_id IN ({marks})"
