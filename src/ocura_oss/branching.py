@@ -198,7 +198,8 @@ def compare(store: Store, branch_point_id: str | None = None) -> model.Compariso
     # The newest record may still be awaiting its terminal point. Substituting
     # an older retry would make the comparison look complete too soon.
     if newest_by_pathway:
-        _checked_points(store, *(run.id for run in newest_by_pathway.values()))
+        # Check the source and children together so a first comparison needs no index.
+        _checked_points(store, record.id, *(run.id for run in newest_by_pathway.values()))
     comparisons = []
     any_missing = False
     for child in children:
