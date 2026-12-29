@@ -291,6 +291,7 @@ machine.
 - [State and verification](state-and-verification.md): records and checks
 - [Log compression](autocompression.md): opt-in gzip storage, verified reading, fingerprints, and compatibility
 - [Examples](use-cases.md): the primary walkthrough and demonstrations on `examples/0.10`
+- [Known issues](known-issues.md): open bugs in the current release, and how to avoid them
 - [Migration tool](https://github.com/Protention/ocura-oss/blob/main/tools/migrations/README.md): optional import of 0.4 ledgers, downloaded separately
 
 The documentation for the published release is at [protention.dev](https://protention.dev/).
@@ -331,8 +332,8 @@ Ocura OSS is research software under the [Apache License 2.0](../LICENSE).
 Versions 0.5.0 and earlier were released under MPL-2.0. The 0.x interface and record
 format may change before 1.0, and there is no production support commitment.
 
-Bug reports and focused pull requests are welcome. See [Contributing](../CONTRIBUTING.md)
-and the [security policy](../SECURITY.md).
+Bug reports and focused pull requests are welcome. See the [known issues](known-issues.md),
+[Contributing](../CONTRIBUTING.md) and the [security policy](../SECURITY.md).
 
 ## Command help
 
