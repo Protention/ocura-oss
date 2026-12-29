@@ -1,6 +1,6 @@
 # Log compression
 
-Version 0.10.0.
+Version 0.11.0.
 
 Ocura OSS can store captured stdout and stderr losslessly as gzip. Compression is
 opt-in: logs stay raw unless a run, the project's `compress` setting, or an explicit
@@ -89,7 +89,7 @@ The run's recorded `stdout_log` and `stderr_log` remain logical paths; after
 compression, the physical file has an additional `.gz` suffix. Use `logs --info`
 to see which file currently holds the evidence.
 
-`run` and `show` print each log's current file, and their JSON reports it as
+`show` prints each log's current file, and the JSON of `run` and `show` reports it as
 `log_files`: the recorded path, plus `.gz` when stored as gzip. That file is
 ordinary gzip, so standard tools such as `zcat`, `zgrep`, `zless`, and `gzip -dc`
 read it directly, and `rg -z PATTERN .ocura-oss/logs` searches raw and compressed

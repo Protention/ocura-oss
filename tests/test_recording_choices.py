@@ -85,12 +85,13 @@ class RecordingChoiceTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn(self.value.encode(), result.stdout + result.stderr)
-                self.assertIn(b"output: not captured", result.stdout)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"output: not captured", result.stderr)
                 if "--minimal" in flags:
-                    self.assertNotIn(b"recording under", result.stdout)
-                    self.assertNotIn(b"mapped values", result.stdout)
+                    self.assertNotIn(b"recording under", result.stderr)
+                    self.assertNotIn(b"mapped values", result.stderr)
                 else:
-                    self.assertIn(b"mapped values: 1 recorded, 0 unavailable", result.stdout)
+                    self.assertIn(b"mapped values: 1 recorded, 0 unavailable", result.stderr)
         self.assertFalse(list(self.store.logs_dir.iterdir()))
 
     def test_observations_are_available_in_detail_without_echoing_values_in_the_summary(self):

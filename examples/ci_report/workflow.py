@@ -66,7 +66,7 @@ def report(root):
     if ledger.name != "ci-report-example":
         raise ValueError("This root is not a CI-report example ledger")
     runs = []
-    for listed in store.list_runs(limit=None).runs:
+    for listed in store.list_runs(limit=None, oldest_first=True).runs:
         inspected = store.inspect_run(run_id=listed.run.id)
         record, pathway = inspected.record, inspected.pathway
         context = record.context

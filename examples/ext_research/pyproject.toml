@@ -7,7 +7,7 @@ name = "ocura-research-commands"
 version = "0.1.0"
 description = "Example ocura-oss ext commands: record the machine, tabulate runs."
 requires-python = ">=3.11"
-dependencies = ["ocura-oss>=0.10"]
+dependencies = ["ocura-oss>=0.11"]
 
 [tool.setuptools]
 py-modules = ["ocura_research"]

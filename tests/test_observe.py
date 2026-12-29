@@ -822,7 +822,7 @@ class ComparisonTests(ObserveTestCase):
         store.annotate(a.id, add=["early"])
         store.annotate(b.id, add=["early"])
         page = store.list_runs(observed=filters)
-        self.assertEqual([entry.run.id for entry in page.runs], [a.id, b.id, c.id])
+        self.assertEqual([entry.run.id for entry in page.runs], [c.id, b.id, a.id])
         self.assertEqual(page.mixed_sources, ("also", "batch"))
         self.assertEqual(page.mixed_types, ("also", "feature"))  # Untyped to int, bool to str.
         self.assertEqual(page.to_dict()["mixed_sources"], ["also", "batch"])
@@ -830,11 +830,11 @@ class ComparisonTests(ObserveTestCase):
         self.assertNotIn("PRIVATE", json.dumps(page.to_dict()))
         self.assertEqual(store.list_runs(observed=["feature=false"]).mixed_sources, ())
         self.assertEqual(store.list_runs(observed=["batch=128"]).mixed_types, ())
-        first = store.list_runs(observed=filters, limit=2)
+        first = store.list_runs(observed=filters, limit=2, oldest_first=True)
         self.assertIsNotNone(first.next_after)
         for homogeneous in (
             first,
-            store.list_runs(observed=filters, after=first.next_after),
+            store.list_runs(observed=filters, after=first.next_after, oldest_first=True),
             store.list_runs(observed=filters, tag="early"),
             store.list_runs(observed=["batch=0"]),
             store.list_runs(),

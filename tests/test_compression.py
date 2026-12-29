@@ -627,6 +627,16 @@ class CompressionTests(unittest.TestCase):
                 self.assertEqual(result.stdout, expected)
                 self.assertEqual(result.stderr, b"")
 
+    def test_log_exports_resume_after_a_short_write(self):
+        class Short(io.BytesIO):
+            def write(self, data):
+                return super().write(data[:2])
+
+        run = self._run_bytes(b"proof\n").record
+        with contextlib.redirect_stdout(io.TextIOWrapper(Short())) as out:
+            self.assertEqual(cli.main(["logs", run.id, "--root", str(self.root)]), 0)
+            self.assertEqual(out.buffer.getvalue(), b"proof\n")
+
     def test_cli_logs_stop_quietly_when_the_reader_closes(self):
         record = self._run_bytes(b"more than a pipe holds\n" * 200000).record
         for flags in ((), ("--json-errors",)):
@@ -758,9 +768,9 @@ class CompressionTests(unittest.TestCase):
                     self.assertEqual(payload["run_id"], record.id)
                     self.assertEqual(payload["log_files"], {})
                     self.assertEqual(len(payload["storage_warnings"]), 2)
+                    self.assertIn("log file lookup failed", stderr.getvalue())
                 else:
-                    self.assertIn("stdout log: unavailable", stdout.getvalue())
-                self.assertIn("log file lookup failed", stderr.getvalue())
+                    self.assertIn(f"read: ocura-oss logs {record.id}", stderr.getvalue())
                 self.assertEqual((self.root / record.stdout_log).read_bytes(), b"x" * 2048)
                 self.assertEqual(self.store.list_attempts(), [])
 

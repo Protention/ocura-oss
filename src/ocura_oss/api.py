@@ -133,7 +133,9 @@ def run(
             compress = store.setting("compress") == "on"
         create_child = None
         if source_branch_point_id is None:
-            selected_pathway = pathway_id or store.load_ledger().default_pathway_id
+            selected_pathway = (
+                store.load_ledger().default_pathway_id if pathway_id is None else pathway_id
+            )
         else:
             source, _source_run, parent = branching.load_verified_source(
                 store, source_branch_point_id

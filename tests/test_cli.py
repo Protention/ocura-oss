@@ -60,7 +60,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("error:", stderr)
 
     def test_run_exit_codes_for_pass_fail_and_launch_failure(self):
-        passed, text, _ = self._run(
+        passed, _, text = self._run(
             "run",
             "--root",
             str(self.root),
@@ -70,9 +70,9 @@ class CliTests(unittest.TestCase):
             "print('fine')",
         )
         self.assertEqual(passed, 0)
-        self.assertIn("outcome: passed", text)
+        self.assertIn("run: passed", text)
 
-        failed, text, _ = self._run(
+        failed, _, text = self._run(
             "run",
             "--root",
             str(self.root),
@@ -82,10 +82,9 @@ class CliTests(unittest.TestCase):
             "import sys; sys.exit(4)",
         )
         self.assertEqual(failed, 1)
-        self.assertIn("outcome: failed", text)
-        self.assertIn("return code: 4", text)
+        self.assertRegex(text, r"run: failed [\d.]+s  exit 4  run-")
 
-        launch, text, _ = self._run(
+        launch, _, text = self._run(
             "run",
             "--root",
             str(self.root),
@@ -93,7 +92,7 @@ class CliTests(unittest.TestCase):
             "no-such-executable-ocura-oss",
         )
         self.assertEqual(launch, 3)
-        self.assertIn("outcome: launch_failed", text)
+        self.assertIn("run: launch_failed", text)
         self.assertIn("launch error: executable_not_found", text)
 
     def test_run_rejects_missing_command_malformed_and_duplicate_params(self):
@@ -166,7 +165,7 @@ class CliTests(unittest.TestCase):
         os.environ[environment_name] = environment_marker
         os.environ[log_environment_name] = log_marker
         try:
-            code, run_summary, _ = self._run(
+            code, _, run_summary = self._run(
                 "run",
                 "--root",
                 str(self.root),
@@ -186,9 +185,7 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(code, 0)
         run_id = next(
-            line.removeprefix("run:").strip()
-            for line in run_summary.splitlines()
-            if line.startswith("run:")
+            line.split()[-1] for line in run_summary.splitlines() if line.startswith("run:")
         )
         branch_point_id = next(
             line.removeprefix("branch point:").strip()
@@ -287,7 +284,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(payload["pathways"]), 1)
 
     def test_branch_compare_flow_via_cli(self):
-        code, run_text, _ = self._run(
+        code, _, run_text = self._run(
             "run", "--root", str(self.root), "--", sys.executable, "-c", "print('base')"
         )
         self.assertEqual(code, 0)
@@ -368,7 +365,7 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(code, 2)
 
-        code, run_text, _ = self._run(
+        code, _, run_text = self._run(
             "run", "--root", str(self.root), "--", sys.executable, "-c", "print('base')"
         )
         branch_point_id = [
@@ -500,7 +497,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("project ledger:", text)
 
-        code, text, _ = self._run(
+        code, _, text = self._run(
             "run",
             "--root",
             str(spaced),
@@ -510,7 +507,7 @@ class CliTests(unittest.TestCase):
             "print('spaced')",
         )
         self.assertEqual(code, 0)
-        self.assertIn("outcome: passed", text)
+        self.assertIn("run: passed", text)
 
     def test_options_can_stand_between_the_other_arguments(self):
         for command, words in (
@@ -611,7 +608,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("already exists", stderr)
 
     def test_branch_json_output_is_pure_json(self):
-        code, run_text, _ = self._run(
+        code, _, run_text = self._run(
             "run", "--root", str(self.root), "--", sys.executable, "-c", "print('base')"
         )
         self.assertEqual(code, 0)
@@ -651,15 +648,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(payload["counts"]["logs_checked"], 2)
 
     def test_verify_fails_closed_on_missing_log(self):
-        code, run_text, _ = self._run(
+        code, _, run_text = self._run(
             "run", "--root", str(self.root), "--", sys.executable, "-c", "print('v')"
         )
         self.assertEqual(code, 0)
-        run_id = [
-            line.split(":", 1)[1].strip()
-            for line in run_text.splitlines()
-            if line.startswith("run:")
-        ][0]
+        run_id = [line.split()[-1] for line in run_text.splitlines() if line.startswith("run:")][0]
         (self.root / ".ocura-oss" / "logs" / f"{run_id}.stdout.log").unlink()
 
         code, text, _ = self._run("verify", "--root", str(self.root))
@@ -693,7 +686,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("ocura-oss run -- python script.py", stderr)
 
     def test_branch_accepts_explicit_root(self):
-        code, run_text, _ = self._run(
+        code, _, run_text = self._run(
             "run", "--root", str(self.root), "--", sys.executable, "-c", "print('base')"
         )
         self.assertEqual(code, 0)

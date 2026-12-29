@@ -1,9 +1,9 @@
 # Record the machine and tabulate runs with `ext` commands
 
-Version 0.10.0.
+Version 0.11.0.
 
-This experimental example is part of the [0.10 catalog](../../docs/use-cases.md)
-on `examples/0.10`. Use the [catalog setup](../../README.md#install-and-try) to obtain
+This experimental example is part of the [0.11 catalog](../../docs/use-cases.md)
+on `examples/0.11`. Use the [catalog setup](../../README.md#install-and-try) to obtain
 the matching checkout.
 
 [`ocura-oss ext`](../../docs/cli.md#ext) runs commands that another installed
@@ -48,7 +48,7 @@ such as a cluster job ID.
 From the checkout root, in a virtual environment with the matching release:
 
 ```console
-python -m pip install ocura-oss==0.10.0 ./examples/ext_research
+python -m pip install ocura-oss==0.11.0 ./examples/ext_research
 ocura-oss ext --list
 ```
 

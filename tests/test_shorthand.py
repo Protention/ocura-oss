@@ -277,11 +277,11 @@ class InheritedParameterTests(ShorthandTestCase):
         )
         for flags in (("--quiet",), ("--json",)):
             with self.subTest(flags=flags):
-                code, text, _stderr = self.invoke(
+                code, stdout, stderr = self.invoke(
                     "run", *flags, "--pathway", marked["id"], "--", *PASS
                 )
                 self.assertEqual(code, 0)
-                self.assertNotIn("INHERITED-SENTINEL", text)
+                self.assertNotIn("INHERITED-SENTINEL", stdout + stderr)
 
     def test_the_python_api_inherits_the_same_way(self):
         execution = ocura_oss.run(

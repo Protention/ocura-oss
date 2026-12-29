@@ -53,26 +53,32 @@ class Index:
     def page(
         self,
         *,
-        before: str,
-        after: tuple[str, str] | None,
+        low: tuple[str, str] | None,
+        high: tuple[str, str] | None,
         pathway_id: str | None,
         outcome: str | None,
         limit: int | None,
-        run_ids: frozenset[str] | None = None,
-    ) -> tuple[list[str], int]:
+        run_ids: frozenset[str] | None,
+        oldest_first: bool,
+        include_finalized: bool,
+    ) -> tuple[list[str], int, set[str]]:
         """Return branch point IDs in finish order, and how many records have no place in it.
 
-        *run_ids* keeps the branch points of those runs.
+        They lie between *low* and *high*. *run_ids* keeps the branch points of those runs.
+        For missing-observation counts, also return finalized run IDs across all pages.
         """
-        where, values = ["created_at < ?"], [before]
+        where: list[str] = ["created_at IS NOT NULL"]
+        values: list[str] = []
         for column, value in (("pathway_id", pathway_id), ("outcome", outcome)):
             if value is not None:
                 where.append(f"{column} = ?")
                 values.append(value)
-        if after is not None:
-            where.append("(created_at > ? OR (created_at = ? AND name > ?))")
-            values += [after[0], after[0], after[1]]
-        chosen, order = " AND ".join(where), "ORDER BY created_at, name LIMIT ?"
+        for side, place in ((">", low), ("<", high)):
+            if place is not None:
+                where.append(f"(created_at {side} ? OR (created_at = ? AND name {side} ?))")
+                values += [place[0], *place]
+        chosen, way = " AND ".join(where), "ASC" if oldest_first else "DESC"
+        order = f"ORDER BY created_at {way}, name {way} LIMIT ?"
         query = f"SELECT name, run_id FROM points WHERE {chosen} {order}"
         with self._synced("points") as connection:
             # A list of runs is matched here, so SQL cannot cut the page short.
@@ -82,10 +88,14 @@ class Index:
             (unplaced,) = connection.execute(
                 "SELECT COUNT(*) FROM points WHERE created_at IS NULL"
             ).fetchone()
-        return names, unplaced
+            finalized: set[str] = set()
+            if include_finalized:
+                placed = connection.execute("SELECT run_id FROM points WHERE run_id IS NOT NULL")
+                finalized = {run_id for (run_id,) in placed}
+        return names, unplaced, finalized
 
     def of_runs(self, run_ids: tuple[str, ...]) -> list[str]:
-        """Find all terminal point IDs for one or two runs in a single sync."""
+        """Find all terminal point IDs for the selected runs in a single sync."""
         marks = ", ".join("?" for _ in run_ids)
         with self._synced("points") as connection:
             query = f"SELECT name FROM points WHERE run_id IN ({marks})"

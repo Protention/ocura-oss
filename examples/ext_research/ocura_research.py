@@ -60,7 +60,8 @@ def rows(root: str, observed: list[str]) -> list[list[str]]:
     """Return a header and one row per finished run, oldest first."""
     store = Store(root)
     records = [
-        store.load_run(item.run.id) for item in store.list_runs(limit=None, observed=observed).runs
+        store.load_run(item.run.id)
+        for item in store.list_runs(limit=None, observed=observed, oldest_first=True).runs
     ]
     labels = sorted({key for record in records for key in record.declared_parameters})
     values = sorted({key for record in records for key in record.observed or {}})

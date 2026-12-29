@@ -54,11 +54,16 @@ class ExtResearchExampleTests(unittest.TestCase):
         self.assertEqual(observed["lr"].value, "0.3")
         self.assertEqual(observed["machine"].source, "env:HW_MACHINE")
 
+        status, _ = self.call(
+            self.commands.hardware, "--", sys.executable, "train.py", "--lr", "0.5"
+        )
+        self.assertEqual(status, 0)
         status, text = self.call(self.commands.table, "--csv")
         self.assertEqual(status, 0)
-        header, row = text.splitlines()
+        header, row, last = text.splitlines()
         self.assertEqual(header, "run,outcome,seconds,cpus,gpu,gpus,lr,machine,system")
         self.assertTrue(row.startswith(f"{listed.run.id[4:12]},passed,"))
+        self.assertIn(",0.5,", last)
 
     def test_a_gpu_is_recorded_only_when_nvidia_smi_answers(self):
         answer = SimpleNamespace(stdout="NVIDIA Test GPU, 24576 MiB\nNVIDIA Test GPU, 24576 MiB\n")

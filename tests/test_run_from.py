@@ -98,6 +98,7 @@ class RunFromTests(unittest.TestCase):
         cases = (
             (valid, {**base, "pathway_id": self.parent.id}),
             (valid, {**base, "pathway_id": ""}),
+            (valid, {"pathway_id": ""}),
             (valid, {"reason": "reason alone"}),
             (valid, {"source_branch_point_id": self.source_id}),
             (valid, {**base, "reason": " \t"}),

@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,15 @@ class McpServerTests(unittest.TestCase):
         text, failed = self.call("logs", run=self.record.id, tail=0)
         self.assertEqual((json.loads(text)["error"]["code"], failed), ("invalid_input", True))
 
+    def test_runs_accepts_old_cursors_and_can_also_browse_backwards(self):
+        command = [sys.executable, "-c", "pass"]
+        pivot = run(command, root=self.root).branch_point.id
+        last = run(command, root=self.root).record
+        for options, expected in (({}, last), ({"newest_first": True}, self.record)):
+            text, failed = self.call("runs", after=pivot, **options)
+            self.assertFalse(failed)
+            self.assertEqual([r["id"] for r in json.loads(text)["runs"]], [expected.id])
+
     def test_runs_flags_mixed_readings_without_returning_values_or_sources(self):
         (self.root / "task.py").write_text("pass", "utf-8")
         for value, source in (("false", "a"), ('"false"', "b")):
@@ -99,7 +109,7 @@ class McpServerTests(unittest.TestCase):
                 f'["task.py"]\nfeature = "file:PRIVATE.toml:{source}"', "utf-8"
             )
             run([sys.executable, "task.py"], root=self.root, observe=True)
-        text, failed = self.call("runs", observed=["feature=false"])
+        text, failed = self.call("runs", observed=["feature=false"], newest_first=True)
         self.assertFalse(failed)
         self.assertNotIn("PRIVATE", text)
         self.assertNotIn('"false"', text)
@@ -144,8 +154,9 @@ class McpServerTests(unittest.TestCase):
         note = json.loads(self.call("show", run=self.record.id)[0])["note"]
         self.assertEqual((note["text"], note["tags"]), ("--lr was too high", ["diverged"]))
         self.assertTrue(self.call("runs", observed=["lr=1", "lr=3..1"])[1])  # Each is passed on.
-        page = json.loads(self.call("runs", tag="diverged")[0])
+        page = json.loads(self.call("runs", tag="diverged", command=True)[0])
         self.assertEqual([item["id"] for item in page["runs"]], [self.record.id])
+        self.assertEqual(page["runs"][0]["command"], list(self.record.command))
         for tags in ([3], [], ["two words"]):  # Refused by the server, the parser, the store.
             text, failed = self.call("tag", run=self.record.id, tags=tags)
             self.assertEqual((json.loads(text)["error"]["code"], failed), ("invalid_input", True))
@@ -193,7 +204,8 @@ class McpLaunchTests(unittest.TestCase):
         self.assertEqual(self.call("logs", run=second["run_id"])[0].split(), ["2"])
         shown = self.result("show", run=second["run_id"])[0]
         self.assertEqual(shown["pathway"]["reason"], "--try two")
-        refused, failed = self.result("run", command=[*self.start, "x", "0"], reason="no source")
+        with mock.patch.object(mcp, "_FIRST_WAIT", 0):
+            refused, failed = self.result("run", command=self.start, reason="no source")
         self.assertEqual((refused["error"]["execution"], failed), ("not_started", True))
 
     def test_other_commands_are_refused_before_anything_starts(self):
@@ -208,6 +220,11 @@ class McpLaunchTests(unittest.TestCase):
         self.assertEqual(mcp.words(quoted), (r"C:\Program Files\py.exe", "train.py"))
         with self.assertRaises(StoreError):
             mcp.Server(cli.main, self.root, archive=True, allowed=[self.start])
+
+    @mock.patch.dict("os.environ", PYTHONIOENCODING="utf-16-le")
+    def test_the_commands_encoding_does_not_split_its_ids(self):
+        result, failed = self.result("run", command=[*self.start, "one", "0"])
+        self.assertEqual((result["outcome"], failed), ("passed", False))
 
     def test_a_long_run_is_reported_while_it_goes_on_and_can_be_stopped(self):
         with mock.patch.object(mcp, "_FIRST_WAIT", 0):
@@ -269,6 +286,15 @@ class McpLaunchTests(unittest.TestCase):
         for name in ("train.bat", r".\Train.CMD", "train.bat. "):
             with self.assertRaisesRegex(StoreError, "batch file"):
                 mcp.Server(cli.main, self.root, allowed=[[name, "fast"]])
+        # A bare name can stand for one, at the start or by the time a client uses it.
+        path = os.pathsep.join([str(self.root), os.environ["PATH"]])
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            self.server = mcp.Server(cli.main, self.root, allowed=[["ocura-tool"]])
+            (self.root / "ocura-tool.cmd").write_text("@echo %1")
+            refused, failed = self.result("run", command=["ocura-tool", "&echo", "ran"])
+            self.assertEqual((refused["error"]["code"], failed), ("invalid_input", True))
+            with self.assertRaisesRegex(StoreError, "batch file"):
+                mcp.Server(cli.main, self.root, allowed=[["ocura-tool"]])
 
 
 if __name__ == "__main__":

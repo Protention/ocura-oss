@@ -1,22 +1,23 @@
-# Ocura OSS 0.10 example catalog
+# Ocura OSS 0.11 example catalog
 
-Version 0.10.0.
+Version 0.11.0.
 
-The `examples/0.10` branch holds the fuller demonstrations separately
+The `examples/0.11` branch holds the fuller demonstrations separately
 from the primary demo and history walkthrough on
 [`main`](https://github.com/Protention/ocura-oss/tree/main). These examples show how
 a caller uses Ocura to retain execution evidence and explain a variation. They
-use the 0.10.0 interfaces. Follow the [catalog setup](../README.md#install-and-try)
-to check out this branch and install `ocura-oss==0.10.0` from PyPI.
+use the 0.11.0 interfaces. Follow the [catalog setup](../README.md#install-and-try)
+to check out this branch and install `ocura-oss==0.11.0` from PyPI.
 `python -m pip install .` also works for package development. Keep the example
 directories when using a separately installed package.
 Example scripts and optional frameworks are not installed with the package.
 
-0.10 reads and records into ledgers written by 0.8 and 0.9; the
+0.11 reads and records into ledgers written by 0.8, 0.9 and 0.10. The
+[0.10 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.10),
 [0.9 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.9) and
 [0.8 catalog](https://github.com/Protention/ocura-oss/tree/examples/0.8) keep the
-examples pinned to 0.9.0 and 0.8.0. To inspect work from 0.7 or earlier, keep
-the matching older package and example checkout; 0.10 does not convert or read
+examples pinned to 0.10.0, 0.9.0 and 0.8.0. To inspect work from 0.7 or earlier, keep
+the matching older package and example checkout; 0.11 does not convert or read
 those formats.
 
 | Workflow | Question it answers | Requirements |
@@ -69,5 +70,5 @@ Dream replay and Dream RSI are experimental entries in this branch's catalog.
 Their code owns model checkpoints, policies, budgets, replay semantics, and agent access.
 The fixed-recipe replay path needs no remote agent. The live RSI path is opt-in
 and consumes the caller's agent usage. Retained replay/report commands do not train
-or call an agent. Historical pilot measurements remain historical; the 0.10 refresh
-does not establish new scientific results or compute savings.
+or call an agent. The catalog retains historical pilot measurements. This update
+makes no new claims about training quality or compute savings.

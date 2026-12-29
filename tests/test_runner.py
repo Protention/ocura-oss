@@ -1,14 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import contextlib
+import errno
 import hashlib
 import io
 import os
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ocura_oss import model, runner
 from ocura_oss.store import Store, StoreError
@@ -83,6 +87,34 @@ class RunnerTests(unittest.TestCase):
         branch_point = self.store.load_branch_point(execution.branch_point.id)
         self.assertEqual(branch_point.kind, "terminal")
         self.assertTrue(branch_point.branchable)
+
+    def test_a_bare_name_starts_the_program_that_path_gives(self):
+        # Left alone, Windows would start the base Python, which is beside the running one.
+        windows = sys.platform == "win32"
+        folders = [self.store.root / name for name in ("scripts", "bin")]
+        for folder in folders:
+            folder.mkdir()
+        (folders[0] / "python.py").touch()  # Not a program, though PATHEXT can list .PY.
+        program = folders[1] / ("python.cmd" if windows else "python")
+        program.write_text("@echo from PATH" if windows else "#!/bin/sh\necho from PATH\n")
+        program.chmod(0o755)
+        path = os.pathsep.join(folder.name for folder in folders)
+        with mock.patch.dict(os.environ, {"PATH": str(self.store.root)}):
+            os.putenv("PATH", path)  # Relative to the child, and different from os.environ.
+            record = runner.run_command(
+                self.store,
+                pathway_id=self.pathway.id,
+                argv=["python", "-c", "print('another Python')"],
+                declared_parameters={},
+            ).record
+        self.assertEqual(self.store.read_verified_log(run_id=record.id).split(), [b"from", b"PATH"])
+        self.assertEqual(record.command[0], "python")
+        if windows:
+            with (
+                mock.patch.dict(os.environ, PATH=str(folders[1])),
+                mock.patch.object(runner.observe, "environment", return_value={}),
+            ):
+                self.assertIsNone(runner.supervise.find_program("python", self.store.root))
 
     def test_every_attempt_yields_one_run_and_one_terminal_branch_point(self):
         cases = [
@@ -250,7 +282,11 @@ class RunnerTests(unittest.TestCase):
         import contextlib
         import io
 
-        console = io.BytesIO()
+        class Short(io.BytesIO):
+            def write(self, data):
+                return super().write(data[:3])
+
+        console = Short()
 
         class BufferedOut:
             def __init__(self, buf):
@@ -266,7 +302,7 @@ class RunnerTests(unittest.TestCase):
             )
         log = (self.store.root / execution.record.stdout_log).read_bytes()
         self.assertIn(b"tee-marker", log)
-        self.assertIn(b"tee-marker", console.getvalue())
+        self.assertEqual(console.getvalue(), log)
         self.assertEqual(execution.record.outcome, model.Outcome.PASSED)
 
     def test_mirror_delivers_output_while_the_command_is_still_running(self):
@@ -302,6 +338,98 @@ class RunnerTests(unittest.TestCase):
             )
         self.assertEqual(execution.record.return_code, 0)
         self.assertEqual(logged_live, [b"early" + os.linesep.encode()])
+
+    def test_a_slow_reader_keeps_no_output_from_the_log(self):
+        reading = threading.Event()
+
+        class Pager(io.BytesIO):
+            def write(self, data):
+                reading.wait(30)
+                super().write(data)  # Returns nothing, as a program's own stream may.
+
+        def record():
+            child = "import time; print('first', flush=True); time.sleep(0.3); print('last')"
+            runner.run_command(
+                self.store,
+                pathway_id=self.pathway.id,
+                argv=[sys.executable, "-c", child],
+                declared_parameters={},
+                mirror=True,
+            )
+
+        pager = Pager()
+        with contextlib.redirect_stdout(types.SimpleNamespace(buffer=pager)):
+            run = threading.Thread(target=record, daemon=True)
+            run.start()
+            deadline = time.monotonic() + 30
+            while not (saved := self.store.list_run_records()) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            log = self.store.read_verified_log(saved[0].id, stream="stdout")
+            reading.set()
+            run.join(30)
+        self.assertEqual(log.split(), [b"first", b"last"])
+        self.assertEqual(pager.getvalue(), log)
+
+    def test_a_display_that_fails_is_reported_once_the_run_is_recorded(self):
+        class Full(io.BytesIO):
+            def write(self, data):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        child = "for _ in range(50): print('a line', flush=True)"
+        for stream, problem in (
+            (Full(), "No space left"),
+            (mock.Mock(write=mock.Mock(return_value=0)), "display accepted no bytes"),
+            (io.StringIO(), "string argument"),
+        ):
+            with (
+                self.subTest(problem),
+                contextlib.redirect_stdout(types.SimpleNamespace(buffer=stream)),
+                self.assertRaisesRegex(StoreError, problem) as caught,
+            ):
+                runner.run_command(
+                    self.store,
+                    pathway_id=self.pathway.id,
+                    argv=[sys.executable, "-c", child],
+                    declared_parameters={},
+                    mirror=True,
+                )
+            self.assertEqual(caught.exception.execution, "recorded")
+            log = self.store.read_verified_log(caught.exception.ids["run_id"], stream="stdout")
+            self.assertEqual(log.count(b"a line"), 50)
+
+    def test_a_log_that_cannot_be_written_neither_stops_the_command_nor_counts_as_complete(self):
+        class Full(io.BytesIO):
+            def write(self, data):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        console = io.BytesIO()
+        child = "import time; print('first', flush=True); time.sleep(0.3); print('last')"
+        with (
+            mock.patch.object(runner, "open", lambda *_, **__: Full(), create=True),
+            contextlib.redirect_stdout(types.SimpleNamespace(buffer=console)),
+            self.assertRaisesRegex(StoreError, "is incomplete: No space left") as caught,
+        ):
+            runner.run_command(
+                self.store,
+                pathway_id=self.pathway.id,
+                argv=[sys.executable, "-c", child],
+                declared_parameters={},
+                mirror=True,
+            )
+        self.assertEqual(console.getvalue().split(), [b"first", b"last"])
+        self.assertEqual(caught.exception.execution, "unknown")
+        self.assertEqual(self.store.list_run_records(), [])
+        self.assertEqual(len(self.store.list_attempts()), 1)
+
+    def test_a_pipe_still_open_at_the_deadline_is_not_eof(self):
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb") as pipe:
+            pump = runner._Pump(source, io.BytesIO(), None)
+            with mock.patch.object(runner, "_STOP_TIMEOUT", 0.05):
+                pump.finish_log()
+            pipe.close()
+            runner._poll(lambda: source.closed, time.monotonic() + 5)
+            self.assertIsInstance(pump.log_failure, TimeoutError)
 
     def test_quiet_mode_keeps_output_out_of_the_console(self):
         console = io.StringIO()

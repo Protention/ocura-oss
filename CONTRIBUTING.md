@@ -4,7 +4,7 @@ Thank you for contributing to Ocura OSS. Its scope is narrow, and focused change
 
 ## Before you start
 
-- Search the existing issues before opening a new one.
+- Check the [known issues](docs/known-issues.md) and search the existing issues before opening a new one.
 - Open an issue before proposing a new command, record field, or compatibility surface.
 - Keep changes within the local `run -> evidence -> branch point -> branch -> rerun -> compare` concept.
 - Do not include credentials, private records, generated `.ocura-oss/` state, or sensitive command output.
@@ -41,19 +41,22 @@ python -m twine check dist/*
 ```
 
 Continuous integration runs the tests on Linux, macOS, and Windows for each supported
-Python version, and runs the remaining checks once. It then installs the built wheel
-and the built source distribution on all three systems and runs the tests against the
-installed copy. It also runs the README's commands in bash and in both PowerShell
-versions, using `.github/scripts/quickstart.sh` and `.github/scripts/quickstart.ps1`.
-When you change a command that the README shows, update those two scripts to match.
+Python version. It runs the remaining checks once, and checks types for each of those
+systems. It then installs the built wheel and the built source distribution on all three
+systems and runs the tests against the installed copy. It also installs the wheel in a
+virtual environment, as the README says to, and activates it in bash and in both
+PowerShell versions. There it runs the README's commands, using
+`.github/scripts/quickstart.sh` and `.github/scripts/quickstart.ps1`, and
+`.github/scripts/environment.py` checks that runs start that environment's programs.
+When you change a command that the README shows, update the two quickstart scripts to match.
 
 The test suite uses `unittest`; pytest is not required. Please add or update tests when behavior changes, and update the README and changelog when a public command or record changes.
 
 The primary [history example](examples/history/README.md) is covered by the normal
 test suite and the Ruff checks above. Fuller demonstrations and their tests live
-on the semi-permanent [`examples/0.10` branch](https://github.com/Protention/ocura-oss/tree/examples/0.10);
+on the semi-permanent [`examples/0.11` branch](https://github.com/Protention/ocura-oss/tree/examples/0.11);
 make changes to those examples on that branch and follow the selected guide's
-checks. The [autoregressive guide](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md)
+checks. The [autoregressive guide](https://github.com/Protention/ocura-oss/blob/examples/0.11/examples/autoregressive/README.md)
 describes its optional backend checks. The examples branch runs PyTorch and JAX
 on Linux in CI; it does not run the Ray check. Core CI requires no training frameworks.
 
@@ -77,7 +80,7 @@ that do not. A changelog entry may be dated `Unreleased` until its release.
 To release, a maintainer:
 
 1. Sets the version, the changelog heading and date, and the document version lines,
-   then merges that change to `main`.
+   updates the [known issues](docs/known-issues.md), then merges that change to `main`.
 2. Tags the merged commit `vX.Y.Z` and pushes the tag.
 
 The release workflow then repeats the checks against the tag, builds the wheel and
