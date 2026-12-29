@@ -1056,6 +1056,9 @@ def _init(args: argparse.Namespace) -> int:
 
 
 def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
+    if args.announce and args.json and hasattr(sys.stdout, "reconfigure"):
+        # MCP reads one line of ASCII JSON for the IDs, whatever the command's encoding.
+        sys.stdout.reconfigure(encoding="ascii")
     try:
         if not command_tail:
             raise model.ValidationError("run requires at least one command token after --")
