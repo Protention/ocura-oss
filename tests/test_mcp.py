@@ -145,8 +145,9 @@ class McpServerTests(unittest.TestCase):
         note = json.loads(self.call("show", run=self.record.id)[0])["note"]
         self.assertEqual((note["text"], note["tags"]), ("--lr was too high", ["diverged"]))
         self.assertTrue(self.call("runs", observed=["lr=1", "lr=3..1"])[1])  # Each is passed on.
-        page = json.loads(self.call("runs", tag="diverged")[0])
+        page = json.loads(self.call("runs", tag="diverged", command=True)[0])
         self.assertEqual([item["id"] for item in page["runs"]], [self.record.id])
+        self.assertEqual(page["runs"][0]["command"], list(self.record.command))
         for tags in ([3], [], ["two words"]):  # Refused by the server, the parser, the store.
             text, failed = self.call("tag", run=self.record.id, tags=tags)
             self.assertEqual((json.loads(text)["error"]["code"], failed), ("invalid_input", True))

@@ -208,8 +208,8 @@ class CommandLineTests(CaptureControlTestCase):
         self.assertTrue((self.root / payload["stdout_log"]).is_file())
 
     def test_text_output_states_that_output_was_not_captured(self):
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
             code = cli.main(
                 [
                     "run",
@@ -224,8 +224,58 @@ class CommandLineTests(CaptureControlTestCase):
                 ]
             )
         self.assertEqual(code, 0)
-        self.assertIn("output: not captured", stdout.getvalue())
-        self.assertNotIn("stdout log:", stdout.getvalue())
+        self.assertIn("output: not captured", stderr.getvalue())
+        self.assertNotIn("read:", stderr.getvalue())
+
+    def test_stdout_holds_only_the_commands_output_and_the_summary_names_the_stream_to_read(self):
+        for script, printed, option in (
+            ("print('done')", "done\n", ""),
+            ("print('loading'); sys.exit('ValueError: bad')", "loading\n", " --stream stderr"),
+            ("print('1 failed'); sys.exit(1)", "1 failed\n", ""),
+            ("print('Ran 3 tests', file=sys.stderr)", "", " --stream stderr"),
+        ):
+            with self.subTest(script=script):
+                command = [sys.executable, "-c", "import sys; " + script]
+                result = self.invoke("run", "--root", str(self.root), "--", *command)
+                self.assertEqual(result.stdout, printed)
+                run_id = self.store.list_runs(limit=1).runs[0].run.id
+                hint = f'read: ocura-oss logs {run_id}{option} --root "{self.root}"'
+                self.assertEqual(result.stderr.splitlines()[-1], hint)
+
+    def test_a_reader_that_stops_early_does_not_change_the_exit_status(self):
+        script = "print('more than a pipe holds\\n' * 200000); raise SystemExit(3)"
+        command = ["run", "--root", str(self.root), "--", sys.executable, "-c", script]
+        with subprocess.Popen(
+            [sys.executable, "-m", "ocura_oss", *command],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as process:
+            self.assertTrue(process.stdout.read(100))
+            process.stdout.close()
+            last = process.stderr.read().splitlines()[-1]
+        self.assertTrue(last.startswith(b"read: ocura-oss logs run-"), last)
+        self.assertEqual(process.returncode, 1)
+
+    def test_a_run_goes_on_when_nobody_reads_its_output_or_our_lines(self):
+        script = "import sys; print('out'); print('err', file=sys.stderr)"
+        command = ["run", "--root", str(self.root), "--", sys.executable, "-c", script]
+        with subprocess.Popen(
+            [sys.executable, "-m", "ocura_oss", *command],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        ) as process:
+            process.stdout.close()
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(len(self.store.list_run_records()), 1)
+
+    def test_a_reader_of_a_list_of_runs_may_stop_early(self):
+        class Closed(io.StringIO):
+            def write(self, text):
+                raise BrokenPipeError
+
+        with contextlib.redirect_stdout(Closed()), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main(["runs", "--root", str(self.root)]), 0)
+        self.assertEqual(err.getvalue(), "")
 
     def test_out_of_range_mask_position_is_an_input_error(self):
         result = self.invoke(

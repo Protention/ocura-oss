@@ -167,7 +167,10 @@ class AgentAccessTests(unittest.TestCase):
         self.assertEqual(page.returncode, 0, page.stderr)
         payload = json.loads(page.stdout)
         self.assertEqual(payload["runs"][0]["id"], second.record.id)
+        self.assertNotIn("command", payload["runs"][0])
         self.assertEqual(payload["next_after"], second.branch_point.id)
+        listed = json.loads(self.invoke("runs", "--json", "--command").stdout)["runs"]
+        self.assertEqual(listed[0], payload["runs"][0] | {"command": list(second.record.command)})
         following = self.invoke("runs", "--json", "--after", payload["next_after"])
         self.assertEqual(json.loads(following.stdout)["runs"][0]["id"], first.record.id)
         everything = json.loads(self.invoke("runs", "--json", "--all", "--oldest-first").stdout)
@@ -182,11 +185,13 @@ class AgentAccessTests(unittest.TestCase):
 
     def test_cli_text_views_are_metadata_and_binary_output_stays_explicit(self):
         record = self.record().record
-        for command in (("runs",), ("show", record.id)):
+        for command in (("runs",), ("runs", "--command"), ("show", record.id)):
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
                 self.assertEqual(cli.main([*command, "--root", str(self.root)]), 0)
             self.assertIn("logs not checked", stdout.getvalue())
+            shown = f"  command={json.dumps(record.command)}\n" in stdout.getvalue()
+            self.assertEqual(shown, "--command" in command)
 
 
 if __name__ == "__main__":

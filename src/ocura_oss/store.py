@@ -133,10 +133,14 @@ class ListedRun:
     branch_point_id: str
     run: model.RunSummary
     tags: tuple[str, ...] = field(default=(), repr=False)
+    command: tuple[str, ...] = field(default=(), repr=False)
 
-    def to_dict(self) -> dict:
+    def to_dict(self, *, include_command: bool = False) -> dict:
         listed = {**self.run.to_dict(), "branch_point_id": self.branch_point_id}
-        return {**listed, "tags": list(self.tags)}
+        listed["tags"] = list(self.tags)
+        if include_command:
+            listed["command"] = list(self.command)
+        return listed
 
 
 @dataclass(frozen=True)
@@ -162,9 +166,9 @@ class RunPage:
     mixed_sources: tuple[str, ...] = ()
     mixed_types: tuple[str, ...] = ()
 
-    def to_dict(self) -> dict:
+    def to_dict(self, *, include_command: bool = False) -> dict:
         page: dict[str, object] = {
-            "runs": [item.to_dict() for item in self.runs],
+            "runs": [item.to_dict(include_command=include_command) for item in self.runs],
             "next_after": self.next_after,
             "unfinished_attempts": self.unfinished_attempts,
             "newer_runs": self.newer_runs,
@@ -884,7 +888,8 @@ class Store:
                         mixed_types.add(key)
             note = self._shown_note(record.id)
             summary = model.run_summary_from_run(record)
-            runs.append(ListedRun(point.id, summary, () if note is None else note.tags))
+            tags = () if note is None else note.tags
+            runs.append(ListedRun(point.id, summary, tags, record.command))
         return RunPage(
             runs=tuple(runs),
             next_after=shown[-1].id if more else None,

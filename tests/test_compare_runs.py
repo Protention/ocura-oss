@@ -122,19 +122,19 @@ class CompareRunsTests(unittest.TestCase):
         with self.assertRaises(StoreError):
             compare_runs(raw.id, zipped.id, root=self.root)
 
-    def test_default_output_omits_values_arguments_paths_notes_reasons_and_logs(self):
+    def test_default_output_omits_values_arguments_notes_reasons_and_logs(self):
         (self.root / "task.py").write_text("print('PRIVATE-log')", "utf-8")
         (self.root / "ocura-oss.toml").write_text(
             '["task.py"]' + "\n" + 'batch = "arg:--batch"', "utf-8"
         )
-        path = self.root / "PRIVATE-file"
+        path = self.root / "data.csv"
         command = [sys.executable, "task.py", "--batch"]
         path.write_text("before", "utf-8")
         left = run(
             [*command, "PRIVATE-left"],
             root=self.root,
             observe=True,
-            context_files=[path],
+            context_files=["data.csv"],
             parameters={"batch": "PRIVATE-label"},
         )
         path.write_text("after", "utf-8")
@@ -142,7 +142,7 @@ class CompareRunsTests(unittest.TestCase):
             [*command, "PRIVATE-right"],
             root=self.root,
             observe=True,
-            context_files=[path],
+            context_files=["data.csv"],
             parameters={"batch": "PRIVATE-other"},
             source_branch_point_id=left.branch_point.id,
             reason="PRIVATE-reason",
@@ -150,7 +150,8 @@ class CompareRunsTests(unittest.TestCase):
         ids = left.record.id, right.record.id
         self.store.annotate(ids[0], text="PRIVATE-note")
         result = compare_runs(*ids, root=self.root)
-        self.assertEqual(result.changed_context, ("files",))
+        self.assertEqual(result.changed_context, ("file:data.csv",))
+        self.assertIn("  context: changed file:data.csv\n", self.invoke(*ids))
         self.assertEqual(result.observed["changed"], ("batch",))
         self.assertEqual(result.observed["left_mismatch"], ("batch",))
         self.assertEqual(result.observed["right_mismatch"], ("batch",))
@@ -208,17 +209,18 @@ class CompareRunsTests(unittest.TestCase):
         self.assertEqual(child.observed.unknown["batch"], {"source": None, "child": "8"})
 
     def test_changing_which_files_were_recorded_does_not_imply_their_bytes_changed(self):
-        for name in ("left.txt", "right.txt"):
+        # A terminal may be unable to show the second, or let it reorder its text.
+        names = ["left.txt", "\u6570\u636e\u202e.txt"]
+        for name in names:
             (self.root / name).write_text("same", "utf-8")
-        a = self.record(context_files=["left.txt"]).record
-        b = self.record(context_files=["right.txt"]).record
+        a, b = (self.record(context_files=[name]).record for name in names)
         context = json.loads(self.invoke(a.id, b.id, "--json"))["context"]
         self.assertEqual(context["changed"], [])
-        self.assertEqual(context["unknown"], ["files"])
+        self.assertEqual(context["unknown"], [f"file:{name}" for name in names])
         text = self.invoke(a.id, b.id)
-        self.assertIn("recorded on one side only", text)
-        self.assertNotIn("changed files", text)
-        self.assertNotIn(".txt", text)
+        self.assertIn('recorded on one side only (file:left.txt, "file:', text)
+        self.assertNotIn("changed file", text)
+        self.assertTrue(text.isascii(), text)
 
     def test_masking_on_either_side_withholds_the_command_even_with_command_requested(self):
         masked = self.record("print('masked')", masked_arguments=[2]).record

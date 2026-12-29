@@ -758,9 +758,9 @@ class CompressionTests(unittest.TestCase):
                     self.assertEqual(payload["run_id"], record.id)
                     self.assertEqual(payload["log_files"], {})
                     self.assertEqual(len(payload["storage_warnings"]), 2)
+                    self.assertIn("log file lookup failed", stderr.getvalue())
                 else:
-                    self.assertIn("stdout log: unavailable", stdout.getvalue())
-                self.assertIn("log file lookup failed", stderr.getvalue())
+                    self.assertIn(f"read: ocura-oss logs {record.id}", stderr.getvalue())
                 self.assertEqual((self.root / record.stdout_log).read_bytes(), b"x" * 2048)
                 self.assertEqual(self.store.list_attempts(), [])
 

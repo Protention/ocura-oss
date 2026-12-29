@@ -81,7 +81,7 @@ _RUN = _text("Run ID (run-...) or a unique prefix of it.")
 _TOOLS = {
     "runs": _tool(
         "List finished runs, newest first, with outcome, timing, and the branch point ID"
-        " of each. Failed and interrupted runs are included. No commands or log contents.",
+        " of each. Failed and interrupted runs are included. No log contents.",
         {
             "pathway": _text("Only runs on this pathway (pathway-... or a unique prefix)."),
             "outcome": _text("Only this outcome.", enum=[item.value for item in model.Outcome]),
@@ -93,6 +93,10 @@ _TOOLS = {
             },
             "after": _text("List older runs: the last page's next_after."),
             "limit": {"type": "integer", "description": "Page size, 1 to 1000. Default 100."},
+            "command": {
+                "type": "boolean",
+                "description": "Also return each run's arguments, which can be long.",
+            },
         },
     ),
     "show": _tool(

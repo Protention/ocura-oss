@@ -185,8 +185,8 @@ class StructuredErrorTests(unittest.TestCase):
             "import sys; print(sys.argv[1])",
             "--json-errors",
         )
-        self.assertEqual((code, stderr), (0, ""))
-        self.assertIn("run: run-", stdout)
+        self.assertEqual((code, stdout), (0, ""))
+        self.assertIn("run: passed", stderr)
         record = Store(self.root).list_run_records()[0]
         self.assertEqual(Store(self.root).read_verified_log(record.id).strip(), b"--json-errors")
 
