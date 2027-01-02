@@ -424,10 +424,6 @@ def _execute(
         tether.release(command_finished=finished)
         for pump in pumps:
             pump.finish_log()
-        for stream in (process.stdout, process.stderr):
-            if stream is not None:
-                with contextlib.suppress(OSError, ValueError):
-                    stream.close()
 
     return return_code, None, interrupted
 
@@ -473,6 +469,7 @@ class _Pump:
         self._source = source
         self._sink = sink
         self._logged = False
+        self._waiting = False
         # Skip the buffer of Python's own streams. A thread that still waits inside one
         # when Python exits is a fatal error. A stream that a program made stays as it is.
         raw = echo.raw if type(echo) is io.BufferedWriter else echo
@@ -489,8 +486,12 @@ class _Pump:
     def finish_log(self) -> None:
         """Log what is left. A program that the command left running can hold this up."""
         self.start()
-        _poll(lambda: self._logged, time.monotonic() + _STOP_TIMEOUT)
-        if not self._logged:
+        if _poll(lambda: self._logged, time.monotonic() + _STOP_TIMEOUT):
+            return
+        # Once the reader waits for more, all that the command wrote is logged, and only
+        # a program it left running holds the pipe. It stays open: on Windows, closing a
+        # pipe that is being read would block until that program ends.
+        if not _poll(lambda: self._logged or self._waiting, time.monotonic() + _STOP_TIMEOUT):
             self._fail_log(TimeoutError(errno.ETIMEDOUT, "timed out draining command output"))
 
     def _fail_log(self, exc: OSError | ValueError) -> None:
@@ -509,7 +510,9 @@ class _Pump:
                 try:
                     # This returns what the command has written so far. ``source.read``
                     # would hold it back until a whole chunk had arrived or it had exited.
+                    self._waiting = True
                     chunk = os.read(self._source.fileno(), _PUMP_CHUNK)
+                    self._waiting = False
                 except (OSError, ValueError) as exc:
                     self._fail_log(exc)
                     chunk = b""
@@ -582,9 +585,10 @@ def _finish_showing(pumps: Sequence[_Pump], interrupted: bool) -> None:
             _poll(pump.has_shown_all, math.inf if pump.unbuffered and not interrupted else soon)
 
 
-def _poll(done: Callable[[], bool], end: float) -> None:
-    """Wait until *done* or the time *end*, in short sleeps so a stop request is noticed."""
+def _poll(done: Callable[[], bool], end: float) -> bool:
+    """Say whether *done* by the time *end*, in short sleeps so a stop request is noticed."""
     pause = 0.0005
-    while not done() and time.monotonic() < end:
+    while not (found := done()) and time.monotonic() < end:
         time.sleep(pause)
         pause = min(pause * 2, 0.05)
+    return found

@@ -94,10 +94,8 @@ declaration does both. A program that builds the argument list itself needs no
 quoting; a PowerShell command line must quote the placeholder. Handle nonzero exits: `run` still returns a recorded result for a failed
 command, interruption, or launch failure. See [CLI](cli.md).
 
-Keep captured workloads in the foreground. Wait for children that inherit stdout
-or stderr before the command returns. Launch any child that must keep running with
-both streams redirected elsewhere.
-JSON output does not change this requirement; see
+Redirect the output of any program that must keep running after the command returns,
+such as a server. With `--json`, what it prints later changes the saved log; see
 [when the command finishes](state-and-verification.md#when-the-command-finishes).
 
 To stop a run early, send the `run` process `SIGTERM`, or Ctrl+Break on Windows:

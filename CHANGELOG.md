@@ -30,8 +30,11 @@ Check scripts that page through runs, read run IDs or compare files.
 - Report the result of a slow pre-launch check in MCP. A refusal could return
   `running` without an ID. A command that finished could also appear to have an
   unknown outcome when `PYTHONIOENCODING` selected UTF-16 or UTF-32.
-- Leave a run for `recover` if reading its output fails or times out. Recovered logs
-  may be incomplete.
+- Leave a run for `recover` if reading its output fails or a log write stalls. Recovered
+  logs may be incomplete.
+- Record the result of a command that leaves a program running, such as a server that
+  still holds the output. `run` waits about ten seconds for the output to end. On
+  Windows, it used to wait until that program ended.
 - Resolve relative program paths and `PATH` entries from the project root. Reject an
   empty `--pathway` before launch.
 - Report incomplete exports and preserve the command status when a JSON reader closes.

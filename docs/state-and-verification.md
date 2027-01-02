@@ -306,7 +306,7 @@ Running attempts are never touched by recovery. Recovery needs each abandoned at
 
 For captured runs, wait for child processes that inherit stdout or stderr before the command returns. If a child must keep running, launch it with both streams redirected elsewhere; that output is outside the captured logs. A command that finishes normally leaves any surviving child processes running.
 
-With streamed CLI output, an inherited output stream left open by a child can keep the recorder waiting after the command exits. With `--quiet` or `--json`, the recorder can instead finalize while a child still holds the log files open. If that child writes afterward, later verification reports the log as changed. These modes do not remove the need to finish captured output before the command returns.
+With streamed CLI output, `run` waits about ten seconds for such a child to let go of the output, then records the result. What the child prints later is not logged, and can fail because nothing reads it any more. With `--quiet` or `--json`, the recorder finalizes at once while the child still holds the log files open. If that child writes afterward, later verification reports the log as changed. These modes do not remove the need to finish captured output before the command returns.
 
 ### When the recorder stops
 
