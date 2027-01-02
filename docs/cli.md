@@ -1106,12 +1106,10 @@ until the client closes stdin. Most clients take an entry like this one:
 ```
 
 Each tool runs the command of the same name and returns what it prints with `--json`.
-The `runs` tool keeps the 0.10 order, oldest first, so a client can resume from its
-saved cursor. Pass `"newest_first": true` on every call to use the CLI's default order.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `runs` | `pathway`, `outcome`, `tag`, `observed` (a list), `after`, `newest_first`, `limit`, `command` | The [`runs`](#runs-and-show) page |
+| `runs` | `pathway`, `outcome`, `tag`, `observed` (a list), `after`, `limit`, `command` | The [`runs`](#runs-and-show) page |
 | `show` | `run`, `command` | One run, as [`show`](#runs-and-show) |
 | `logs` | `run`, `stream`, `tail`, `search` | Text from one verified log |
 | `compare` | `runs` (array of two run IDs) or `from` (branch point), `command` | The [`compare`](#compare) result for that selection |

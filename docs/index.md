@@ -20,8 +20,8 @@ dependencies, accounts, or servers to set up.
   `ocura-oss run -- python` starts your virtual environment's Python, and batch files
   such as `npm` start by name.
 - **The newest runs come first.** [`runs`](cli.md#runs-and-show) starts with the latest,
-  and `--command` adds what each one ran. To follow new arrivals from a saved cursor,
-  use `--oldest-first` or `oldest_first=True` in Python. MCP keeps the original order.
+  also in MCP, and `--command` adds what each one ran. To follow new arrivals from a
+  saved cursor, use `--oldest-first`, or `oldest_first=True` in Python.
 - **The output is the command's own.** `run` prints its own lines on stderr, so
   `ocura-oss run -- COMMAND | tail` shows the command's last lines. A script that reads
   the run ID from stdout should use `--json`.

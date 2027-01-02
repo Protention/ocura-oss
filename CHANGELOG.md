@@ -12,10 +12,10 @@ list the bugs that are still open, and what to check in runs recorded by earlier
 
 Check scripts that page through runs, read run IDs or compare files.
 
-- List the newest runs first in `runs` and `Store.list_runs()` so the first page of
-  100 holds the latest ones. Use `--oldest-first` or `oldest_first=True` in Python to
-  keep following new runs from a saved cursor. MCP keeps the 0.10 order. Pass
-  `"newest_first": true` on every call to browse backwards.
+- List the newest runs first in `runs`, `Store.list_runs()` and the MCP `runs` tool, so
+  that the first page holds the latest ones. To keep following new runs from a saved
+  cursor, use `--oldest-first`, or `oldest_first=True` in Python. In MCP, `after` now
+  continues with older runs.
 - Print the lines that `run` adds on stderr, so that stdout holds only what the command
   printed. `ocura-oss run -- COMMAND | tail` now shows the command's last lines. The summary
   after a run normally has three lines. It points to stderr when

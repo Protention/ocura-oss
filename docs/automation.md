@@ -206,8 +206,7 @@ exit can still mean `no_branch` or `partial`. Check `state` and the selected run
 For a large history, `runs --limit N --after ID` pages back from the newest run. To
 pick up runs that finish later, resume with `--oldest-first --after ID`; the
 [CLI reference](cli.md#runs-and-show) explains how unfinished attempts affect a walk.
-In Python, pass `oldest_first=True` to keep following new runs. MCP still lists oldest
-first by default. For newest first, pass `"newest_first": true` on every MCP page.
+In Python, pass `oldest_first=True` to keep following new runs.
 Keep the same order for the entire walk. New runs can appear between reads.
 For a stable copy with no writers or unfinished attempts, pass `--archive` to read
 without creating ledger locks.
