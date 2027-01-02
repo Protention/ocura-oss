@@ -3,7 +3,7 @@
 Version 0.11.0.
 
 One PowerShell limitation remains in Ocura OSS 0.11.0. If you used 0.10.0 or earlier,
-[check your older runs and exports](#runs-recorded-by-earlier-releases). Updated 2026-12-29.
+[check your older runs and exports](#runs-recorded-by-earlier-releases). Updated 2027-01-01.
 
 | Issue | Affects | Fix |
 | --- | --- | --- |

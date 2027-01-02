@@ -9,11 +9,15 @@ Ocura OSS can be called from a shell, a Python program, or an AI agent's existin
 command tool. Use it when you want a durable record connecting a baseline to later
 variations, with reasons, outputs, and verification.
 
-An agent whose client speaks the Model Context Protocol can also read the ledger
-through [`ocura-oss mcp`](cli.md#mcp), which offers `runs`, `show`, `logs`, `compare`,
-`verify`, and `attempts` as tools, and keep a run's [note and tags](cli.md#note-and-tag)
-with `note` and `tag`. It can record runs only if the server was started with
-[`--allow-run`](cli.md#let-a-client-record-runs). Otherwise, use the commands below.
+A coding agent with a shell needs no setup. Tell it once, for example in `AGENTS.md`:
+
+> Record runs with `ocura-oss run -- COMMAND`. Retry with `--from` and `--reason`,
+> so attempts stay linked.
+
+The text output names the run, its branch point and the log to read. Use `--json` in
+scripts, or if a smaller model misreads the text. For a client without a shell, use
+[`ocura-oss mcp`](cli.md#mcp). It can record runs only if you start it with
+[`--allow-run`](cli.md#let-a-client-record-runs).
 
 ## Decide what a job may save
 
@@ -53,7 +57,7 @@ caller, including through MCP. `--archive` still permits reads. If an agent
 only needs a comparison, consider sharing the reviewed two-ID summary
 without `--command`. Check even the names, file paths and IDs before sharing.
 
-## Command workflow
+## Workflow for scripts
 
 1. Call `init --json` once and retain the project root and default pathway ID.
 2. Execute the baseline through `run --json`; retain its branch point ID, returned

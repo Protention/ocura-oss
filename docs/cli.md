@@ -331,7 +331,7 @@ storage appends `.gz`. Use `logs ID` to read either representation or
 `logs ID --info` to find its current backing path.
 
 Windows PowerShell 5.1 turns each stderr line into an error record under `2>&1`, for
-any program. In a script there, use `--json` instead.
+any program. Leave it out there: PowerShell shows both streams without it.
 
 #### JSON output
 
@@ -1104,6 +1104,9 @@ until the client closes stdin. Most clients take an entry like this one:
 ```json
 {"mcpServers": {"ocura-oss": {"command": "ocura-oss", "args": ["mcp", "--root", "/path/to/project"]}}}
 ```
+
+If the client cannot find `ocura-oss`, give its full path. On macOS, an app opened from
+the Dock or Finder does not get your shell's `PATH`.
 
 Each tool runs the command of the same name and returns what it prints with `--json`.
 
