@@ -588,7 +588,7 @@ class Store:
         return self._attempt_path(attempt_id).with_suffix(".lock")
 
     @contextlib.contextmanager
-    def _recording(self, attempt: model.Attempt) -> Iterator[None]:
+    def _recording(self, attempt: model.Attempt) -> Iterator[int]:
         """Journal an attempt for as long as this process is recording it.
 
         The lock is taken before the record is written and outlives it, so a
@@ -596,11 +596,11 @@ class Store:
         """
         self._require_writable()
         self.attempts_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with locking.hold(self._attempt_lock(attempt.id)):
+        with locking.hold(self._attempt_lock(attempt.id)) as lock:
             self._write_record(
                 self._attempt_path(attempt.id), "attempt", model.attempt_to_payload(attempt)
             )
-            yield
+            yield lock
 
     def _remove_attempt(self, attempt_id: str) -> None:
         self._require_writable()

@@ -50,6 +50,11 @@ PowerShell versions. There it runs the README's commands, using
 `.github/scripts/environment.py` checks that runs start that environment's programs.
 When you change a command that the README shows, update the two quickstart scripts to match.
 
+You do not need a Mac to test on one. Every pull request runs the suite on GitHub's macOS
+machines, and `gh workflow run ci.yml --ref BRANCH` runs it on a pushed branch without one.
+`.github/scripts/macos.py` adds what the suite leaves out there, such as Ctrl+C in a real
+terminal and the `PATH` that an app gets.
+
 The test suite uses `unittest`; pytest is not required. Please add or update tests when behavior changes, and update the README and changelog when a public command or record changes.
 
 The primary [history example](examples/history/README.md) is covered by the normal

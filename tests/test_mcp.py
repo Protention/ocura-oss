@@ -92,15 +92,6 @@ class McpServerTests(unittest.TestCase):
         text, failed = self.call("logs", run=self.record.id, tail=0)
         self.assertEqual((json.loads(text)["error"]["code"], failed), ("invalid_input", True))
 
-    def test_runs_accepts_old_cursors_and_can_also_browse_backwards(self):
-        command = [sys.executable, "-c", "pass"]
-        pivot = run(command, root=self.root).branch_point.id
-        last = run(command, root=self.root).record
-        for options, expected in (({}, last), ({"newest_first": True}, self.record)):
-            text, failed = self.call("runs", after=pivot, **options)
-            self.assertFalse(failed)
-            self.assertEqual([r["id"] for r in json.loads(text)["runs"]], [expected.id])
-
     def test_runs_flags_mixed_readings_without_returning_values_or_sources(self):
         (self.root / "task.py").write_text("pass", "utf-8")
         for value, source in (("false", "a"), ('"false"', "b")):
@@ -109,7 +100,7 @@ class McpServerTests(unittest.TestCase):
                 f'["task.py"]\nfeature = "file:PRIVATE.toml:{source}"', "utf-8"
             )
             run([sys.executable, "task.py"], root=self.root, observe=True)
-        text, failed = self.call("runs", observed=["feature=false"], newest_first=True)
+        text, failed = self.call("runs", observed=["feature=false"])
         self.assertFalse(failed)
         self.assertNotIn("PRIVATE", text)
         self.assertNotIn('"false"', text)

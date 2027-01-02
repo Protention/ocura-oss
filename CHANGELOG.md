@@ -2,7 +2,7 @@
 
 This file records user-visible changes to Ocura OSS.
 
-## 0.11.0 - 2026-12-29
+## 0.11.0 - 2027-01-01
 
 The record format is unchanged, so 0.9.0 and 0.10.0 can keep using the same ledger. The
 [known issues](https://github.com/Protention/ocura-oss/blob/main/docs/known-issues.md)
@@ -10,12 +10,13 @@ list the bugs that are still open, and what to check in runs recorded by earlier
 
 ### Changed behaviour
 
-Check scripts that page through runs, read run IDs or compare files.
+Check scripts that page through runs, read run IDs, compare files or start a program by
+its bare name.
 
-- List the newest runs first in `runs` and `Store.list_runs()` so the first page of
-  100 holds the latest ones. Use `--oldest-first` or `oldest_first=True` in Python to
-  keep following new runs from a saved cursor. MCP keeps the 0.10 order. Pass
-  `"newest_first": true` on every call to browse backwards.
+- List the newest runs first in `runs`, `Store.list_runs()` and the MCP `runs` tool, so
+  that the first page holds the latest ones. To keep following new runs from a saved
+  cursor, use `--oldest-first`, or `oldest_first=True` in Python. In MCP, `after` now
+  continues with older runs.
 - Print the lines that `run` adds on stderr, so that stdout holds only what the command
   printed. `ocura-oss run -- COMMAND | tail` now shows the command's last lines. The summary
   after a run normally has three lines. It points to stderr when
@@ -24,14 +25,22 @@ Check scripts that page through runs, read run IDs or compare files.
 - Name the changed files in `compare RUN_A RUN_B`, as `compare --from` does. Before, this
   view said only that files changed. In JSON, `context.changed` now lists entries
   such as `file:settings.json` in place of `files`. Check paths before sharing.
+- Look up a bare program name only on `PATH`. On Windows, `ocura-oss run -- tool.exe` no
+  longer starts a `tool.exe` in the current folder. Write `.\tool.exe`.
 
 ### Fixed
 
 - Report the result of a slow pre-launch check in MCP. A refusal could return
   `running` without an ID. A command that finished could also appear to have an
   unknown outcome when `PYTHONIOENCODING` selected UTF-16 or UTF-32.
-- Leave a run for `recover` if reading its output fails or times out. Recovered logs
-  may be incomplete.
+- Leave a run for `recover` if reading its output fails or a log write stalls. Recovered
+  logs may be incomplete.
+- Record the result of a command that leaves a program running, such as a server that
+  still holds the output. `run` waits about ten seconds for the output to end. On
+  Windows, it used to wait until that program ended.
+- Leave an attempt alone while its command still runs after the recorder was killed, on
+  Linux and macOS. `recover` used to close such a run while it was still being written,
+  and `verify` then reported its log as changed.
 - Resolve relative program paths and `PATH` entries from the project root. Reject an
   empty `--pathway` before launch.
 - Report incomplete exports and preserve the command status when a JSON reader closes.

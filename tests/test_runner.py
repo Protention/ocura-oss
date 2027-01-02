@@ -421,15 +421,28 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.store.list_run_records(), [])
         self.assertEqual(len(self.store.list_attempts()), 1)
 
-    def test_a_pipe_still_open_at_the_deadline_is_not_eof(self):
+    def test_a_log_write_that_stalls_does_not_count_as_a_complete_log(self):
+        stalled, resumed = threading.Event(), threading.Event()
+
+        class Stalled(io.BytesIO):
+            def write(self, data):
+                stalled.set()
+                resumed.wait(30)
+                return super().write(data)
+
         reader, writer = os.pipe()
         with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb") as pipe:
-            pump = runner._Pump(source, io.BytesIO(), None)
+            pipe.write(b"the end")
+            pipe.flush()
+            pump = runner._Pump(source, Stalled(), None)
+            pump.start()
+            self.assertTrue(stalled.wait(30))
             with mock.patch.object(runner, "_STOP_TIMEOUT", 0.05):
                 pump.finish_log()
+            resumed.set()
             pipe.close()
             runner._poll(lambda: source.closed, time.monotonic() + 5)
-            self.assertIsInstance(pump.log_failure, TimeoutError)
+        self.assertIsInstance(pump.log_failure, TimeoutError)
 
     def test_quiet_mode_keeps_output_out_of_the_console(self):
         console = io.StringIO()

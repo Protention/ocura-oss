@@ -80,7 +80,7 @@ def _text(description: str, **more: object) -> dict:
 _RUN = _text("Run ID (run-...) or a unique prefix of it.")
 _TOOLS = {
     "runs": _tool(
-        "List finished runs, oldest first, with outcome, timing, and the branch point ID"
+        "List finished runs, newest first, with outcome, timing, and the branch point ID"
         " of each. Failed and interrupted runs are included. No log contents.",
         {
             "pathway": _text("Only runs on this pathway (pathway-... or a unique prefix)."),
@@ -91,11 +91,7 @@ _TOOLS = {
                 "items": _text("KEY=8, KEY=32,64, KEY=1e-5..3e-4, or KEY=3e-4~5%."),
                 "description": "Only runs whose observed values match every filter.",
             },
-            "after": _text("Continue from the last page's next_after in the same order."),
-            "newest_first": {
-                "type": "boolean",
-                "description": "List newest first. With after, return older runs.",
-            },
+            "after": _text("List older runs: the last page's next_after."),
             "limit": {"type": "integer", "description": "Page size, 1 to 1000. Default 100."},
             "command": {
                 "type": "boolean",
@@ -512,8 +508,6 @@ class Server:
         argv = [str(name), "--json-errors", f"--root={self._root}"]
         if self._archive:
             argv.append("--archive")
-        if name == "runs" and not arguments.pop("newest_first", False):
-            argv.append("--oldest-first")
         argv += _options(arguments)
         given = [arguments[key] for key in ("run", "text") if key in arguments]
         given.extend(arguments.get("runs", []))
