@@ -38,6 +38,9 @@ its bare name.
 - Record the result of a command that leaves a program running, such as a server that
   still holds the output. `run` waits about ten seconds for the output to end. On
   Windows, it used to wait until that program ended.
+- Leave an attempt alone while its command still runs after the recorder was killed, on
+  Linux and macOS. `recover` used to close such a run while it was still being written,
+  and `verify` then reported its log as changed.
 - Resolve relative program paths and `PATH` entries from the project root. Reject an
   empty `--pathway` before launch.
 - Report incomplete exports and preserve the command status when a JSON reader closes.

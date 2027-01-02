@@ -226,7 +226,7 @@ def run_command(
         storage_warnings: tuple[str, ...] = ()
         pumps: list[_Pump] = []
         with (
-            store._recording(attempt),
+            store._recording(attempt) as lock,
             supervise.stops_held() as stopped,
             observe.reporting(reading) as launch,
             contextlib.ExitStack() as logs,
@@ -266,6 +266,7 @@ def run_command(
                 None if started is None else lambda: started(attempt),
                 stopped,
                 pumps,
+                lock,
             )
             for pump in pumps:
                 if pump.log_failure is not None:
@@ -366,6 +367,7 @@ def _execute(
     started: Callable[[], None] | None = None,
     stopped: Callable[[], bool] = lambda: False,
     pumps: list[_Pump] | None = None,
+    lock: int | None = None,
 ) -> tuple[int | None, str | None, bool]:
     """Launch the process, drain its output, and normalize how it ended.
 
@@ -389,6 +391,8 @@ def _execute(
             stdout=subprocess.PIPE if mirror else (stdout_handle or subprocess.DEVNULL),
             stderr=subprocess.PIPE if mirror else (stderr_handle or subprocess.DEVNULL),
             shell=False,
+            # A command that outlives its recorder keeps the attempt locked until it ends.
+            pass_fds=() if lock is None or os.name != "posix" else (lock,),
         )
     except (OSError, ValueError) as exc:
         return None, categorize_launch_error(exc), stopped()

@@ -1006,7 +1006,7 @@ Each entry contains:
 | `id` | string | Identifier of the run record the attempt becomes when finalized |
 | `pathway_id` | string | Pathway the run was started on |
 | `started_at` | string | UTC ISO 8601 timestamp |
-| `state` | string | `running` while a live process is recording it; `abandoned` once that process has stopped |
+| `state` | string | `running` while its recorder is alive or, on Linux and macOS, its command still runs; `abandoned` after that |
 
 JSON mode returns `{"attempts": [...]}`. Command arguments and log contents are not included. A finalized run is a run record and is not listed, so the list is empty when nothing is running and nothing was abandoned.
 
@@ -1044,7 +1044,7 @@ Each abandoned attempt is closed according to how far its recorder got:
 
 An `abandoned` run record has no finish time, duration, or return code; none is invented. Output captured before the recorder stopped is retained and measured, so it verifies afterward.
 
-Running attempts are left alone, so `recover` is safe to call while other runs are in flight. Run it only after the abandoned command itself has stopped: a command that outlived its recorder can keep writing to logs that recovery has already measured.
+Running attempts are left alone, so `recover` is safe to call while other runs are in flight. On Linux and macOS that includes a command that outlived its killed recorder. See [when the recorder stops](state-and-verification.md#when-the-recorder-stops).
 
 #### JSON output
 

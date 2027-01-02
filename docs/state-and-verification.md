@@ -283,11 +283,11 @@ A run is journaled before its command launches, so an attempt stays visible even
 2. The command runs.
 3. `run` writes the run record, then the branch point, then removes the attempt record and releases the lock.
 
-The operating system releases the lock when the recording process exits for any reason, including a forced kill. The recorder holds the lock exclusively; anything that only asks whether a recorder is alive takes it shared, so concurrent verifiers and listings never mistake one another for a recorder. An attempt record is therefore in one of two states:
+The operating system releases the lock when the recording process exits for any reason, including a forced kill. On Linux and macOS the command shares the lock, so it lasts until the command has ended too. The recorder holds the lock exclusively; anything that only asks whether a recorder is alive takes it shared, so concurrent verifiers and listings never mistake one another for a recorder. An attempt record is therefore in one of two states:
 
 | State | Meaning |
 | --- | --- |
-| `running` | A live process holds the attempt's lock and is still recording it |
+| `running` | A live process holds the attempt's lock: its recorder, or a command that outlived it |
 | `abandoned` | No process holds the lock; the recorder stopped before finalizing the attempt |
 
 `ocura-oss attempts` and `Store.list_attempts()` list unfinished attempts with their state. `ocura-oss recover` and `recover()` close each abandoned attempt according to how far its recorder got:
@@ -314,7 +314,7 @@ With streamed CLI output, `run` waits about ten seconds for such a child to let 
 
 The Python `run()` function installs no lasting signal handlers: it holds back a `KeyboardInterrupt` only while the command is being launched. It records an interruption when `KeyboardInterrupt` is raised in the calling thread, so a program that wants the same behavior can set `signal.default_int_handler` for those signals.
 
-A recorder that is killed outright records nothing, and its attempt becomes `abandoned`. What happens to the command depends on the operating system:
+A recorder that is killed outright records nothing, and its attempt becomes `abandoned` once its command has ended. What happens to the command depends on the operating system:
 
 | System | The command when its recorder is killed |
 | --- | --- |
@@ -328,7 +328,8 @@ These operating-system mechanisms are best effort: a command still runs when one
 
 Limits:
 
-- Where a command or a process it started outlives a killed recorder, it can keep writing to its logs. Recover only after it has stopped; otherwise later verification reports its log as changed.
+- On Linux and macOS, a command that outlives its killed recorder keeps the attempt `running`, and so do processes it started that share its open files, as those of a shell script do. `recover` leaves the attempt alone until they end. `kill $(lsof -t .ocura-oss/attempts/RUN_ID.lock)` ends them; macOS includes `lsof`.
+- A process that closed those files can keep writing to the logs unnoticed. Recover only after it has stopped; otherwise later verification reports its log as changed.
 - The locks are advisory operating-system file locks. They are reliable on local filesystems. On a network filesystem, a running attempt may be reported as abandoned or the reverse. Where the filesystem refuses file locks, `run`, `recover`, `compress`, and `decompress` stop with an error, and reads and `verify` continue without locks.
 
 ## Concurrent use

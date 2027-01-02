@@ -30,6 +30,12 @@ HOLD_LOCK = (
     "    time.sleep(60)\n"
 )
 REPORT_PID_AND_SLEEP = "import os, time; print(os.getpid(), flush=True); time.sleep(60)"
+# Linux would end a command with its recorder. Without that, it outlives it as on macOS.
+OUTLIVED = (
+    "import sys; from ocura_oss import cli, supervise\n"
+    "supervise._die_with_recorder = lambda: None\n"
+    "sys.exit(cli.main(sys.argv[1:]))"
+)
 
 
 def wait_until(condition, message):
@@ -588,9 +594,9 @@ class ProcessTestCase(unittest.TestCase):
         self.store = Store(self.root)
         self.store.initialize_state(name="process tests")
 
-    def spawn(self, *arguments):
+    def spawn(self, *arguments, how=("-m", "ocura_oss")):
         return subprocess.Popen(
-            [sys.executable, "-m", "ocura_oss", *arguments],
+            [sys.executable, *how, *arguments],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -617,6 +623,7 @@ class KilledRecorderTests(ProcessTestCase):
             sys.executable,
             "-c",
             REPORT_PID_AND_SLEEP,
+            how=("-c", OUTLIVED),
         )
         command_pid = None
         try:
@@ -655,9 +662,14 @@ class KilledRecorderTests(ProcessTestCase):
         finally:
             stop(recorder)
             if command_pid is not None:
-                # Where the command outlives its killed recorder, stop it before recovery.
-                with contextlib.suppress(OSError):
-                    os.kill(command_pid, signal.SIGTERM)
+                try:
+                    if os.name == "posix":
+                        # The command shares the lock, so its attempt is left alone until it ends.
+                        self.assertIs(self.store.list_attempts()[0][1], model.AttemptState.RUNNING)
+                        self.assertEqual(self.store.recover(), ())
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.kill(command_pid, signal.SIGTERM)
 
         wait_until(
             lambda: self.store.list_attempts()[0][1] is model.AttemptState.ABANDONED,
