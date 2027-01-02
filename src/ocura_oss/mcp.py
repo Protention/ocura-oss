@@ -80,8 +80,8 @@ def _text(description: str, **more: object) -> dict:
 _RUN = _text("Run ID (run-...) or a unique prefix of it.")
 _TOOLS = {
     "runs": _tool(
-        "List finished runs, oldest first, with outcome, timing, and the branch point ID"
-        " of each. Failed and interrupted runs are included. No commands or log contents.",
+        "List finished runs, newest first, with outcome, timing, and the branch point ID"
+        " of each. Failed and interrupted runs are included. No log contents.",
         {
             "pathway": _text("Only runs on this pathway (pathway-... or a unique prefix)."),
             "outcome": _text("Only this outcome.", enum=[item.value for item in model.Outcome]),
@@ -91,8 +91,12 @@ _TOOLS = {
                 "items": _text("KEY=8, KEY=32,64, KEY=1e-5..3e-4, or KEY=3e-4~5%."),
                 "description": "Only runs whose observed values match every filter.",
             },
-            "after": _text("Continue after this branch point: the last page's next_after."),
+            "after": _text("List older runs: the last page's next_after."),
             "limit": {"type": "integer", "description": "Page size, 1 to 1000. Default 100."},
+            "command": {
+                "type": "boolean",
+                "description": "Also return each run's arguments, which can be long.",
+            },
         },
     ),
     "show": _tool(
@@ -290,9 +294,10 @@ class _Launch:
 
     def report(self, seconds: float) -> dict:
         """Return the result, or the run's IDs when it is still going after *seconds*."""
-        if self._done.wait(seconds):
+        self._done.wait(seconds)
+        self._known.wait()  # Either the IDs arrived or the recorder has already finished.
+        if self._done.is_set():
             return _content(json.dumps(self._result), failed="error" in self._result)
-        self._known.wait()
         state = "stopping" if self._asked else "running"
         return _content(json.dumps({**self.ids, "state": state}))
 
@@ -339,14 +344,8 @@ class Server:
             raise StoreError("--archive conflicts with --allow-run", code="invalid_input")
         self._command, self._root, self._archive = command, root, archive
         for start in allowed:
-            # Windows ignores dots and spaces that end a name.
-            name = start[0].rstrip(". ").lower()
-            if sys.platform == "win32" and name.endswith((".bat", ".cmd")):
-                raise StoreError(
-                    f"--allow-run cannot permit the batch file {start[0]}: Windows can run"
-                    " its arguments as commands. Name the program it starts instead",
-                    code="invalid_input",
-                )
+            if problem := _batch_file(start[0], root):
+                raise StoreError(f"--allow-run: {problem}", code="invalid_input")
         self._allowed = [list(start) for start in allowed]
         self._tools = {**_TOOLS, **(_launch_tools(allowed) if allowed else {})}
         self._instructions = _INSTRUCTIONS + ("" if allowed else _IN_A_SHELL)
@@ -534,6 +533,8 @@ class Server:
         if not any(command[: len(start)] == start for start in self._allowed):
             permitted = "; ".join(map(json.dumps, self._allowed))
             return _refused("invalid_input", f"the command must start with one of: {permitted}")
+        if problem := _batch_file(command[0], self._root):  # It may have appeared since startup.
+            return _refused("invalid_input", problem)
         options = _options({key: arguments[key] for key in arguments if key != "command"})
         argv = ["run", "--json-errors", "--announce", f"--root={self._root}", *options, "--"]
         with self._launching:
@@ -559,6 +560,18 @@ class Server:
         if not 0 <= seconds <= _LONGEST_WAIT:
             return _refused("invalid_input", f"seconds must be from 0 to {_LONGEST_WAIT}")
         return found[0].stop() if action == "stop" else found[0].report(seconds)
+
+
+def _batch_file(program: str, root: Path) -> str | None:
+    """Say why a client may not start a Windows batch file, or return None for others."""
+    found = supervise.find_program(program, root) or program
+    # Windows ignores dots and spaces that end a name.
+    if sys.platform != "win32" or not found.rstrip(". ").lower().endswith((".bat", ".cmd")):
+        return None
+    return (
+        f"{program} is a batch file, and Windows can run its arguments as commands."
+        " Name the program it starts instead"
+    )
 
 
 def _options(arguments: dict) -> list[str]:

@@ -7,13 +7,14 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import io
 import json
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, BinaryIO, NoReturn, TextIO
 
 from ocura_oss import (
     __version__,
@@ -26,7 +27,13 @@ from ocura_oss import (
     store,
     supervise,
 )
-from ocura_oss.errors import ExecutionState, StoreError, recovery_action, with_execution
+from ocura_oss.errors import (
+    ExecutionState,
+    StoreError,
+    reader_stopped,
+    recovery_action,
+    with_execution,
+)
 from ocura_oss.model import ModelError
 
 EXIT_OK = 0
@@ -138,8 +145,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         _NOTICES[:] = _ledger_notices(args)
         for notice in _NOTICES:
-            print(f"note: {notice}", file=sys.stderr)
-        return _dispatch(args, command_tail)
+            _say(f"note: {notice}")
+        # Only built-in reports own stdout. Keep command and protocol streams intact.
+        if args.command_name in ("run", "mcp", "ext") or args.json:
+            return _dispatch(args, command_tail)
+        with _report_stream(sys.stdout) as out, contextlib.redirect_stdout(out):
+            return _dispatch(args, command_tail)
     except (StoreError, ModelError, OSError) as exc:
         error = exc if isinstance(exc, StoreError) else with_execution(exc, "not_applicable", {})
     except RecursionError:
@@ -148,9 +159,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except demo.DemoError as exc:
         error = StoreError(f"demo step '{exc.step}' failed: {exc.message}", execution="unknown")
         retained = True
-    print(f"error: {_one_line(str(error))}", file=sys.stderr)
+    _say(f"error: {_one_line(str(error))}")
     if retained:
-        print("the demo directory was retained", file=sys.stderr)
+        _say("the demo directory was retained")
     if json_errors:
         _emit_error(error, command=args.command_name)
     return EXIT_INVALID
@@ -363,7 +374,9 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         help="command tokens after -- (required); executed verbatim",
     )
 
-    runs_parser = subparsers.add_parser("runs", help="page recorded runs without reading logs")
+    runs_parser = subparsers.add_parser(
+        "runs", help="page recorded runs, newest first, without reading logs"
+    )
     runs_parser.add_argument("--pathway", metavar="ID", help="only runs on this pathway")
     runs_parser.add_argument("--outcome", choices=[item.value for item in model.Outcome])
     runs_parser.add_argument("--tag", metavar="TAG", help="only runs carrying this tag")
@@ -378,11 +391,19 @@ def _build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     runs_parser.add_argument(
         "--after", metavar="ID", help="continue after this branch point: a page's next_after"
     )
+    runs_parser.add_argument(
+        "--oldest-first",
+        action="store_true",
+        help="reverse the order; with --after, list the runs that finished since",
+    )
     page_size = runs_parser.add_mutually_exclusive_group()
     page_size.add_argument(
         "--limit", type=int, default=100, help="page size, 1 to 1000 (default: 100)"
     )
     page_size.add_argument("--all", action="store_true", help="list every match")
+    runs_parser.add_argument(
+        "--command", action="store_true", help="also include recorded arguments"
+    )
     runs_parser.add_argument("--root", default=None, metavar="PATH", help="project root directory")
     runs_parser.add_argument(
         "--json", action="store_true", help="print a JSON page and next_after ID"
@@ -989,7 +1010,12 @@ def _emit_json(payload: dict) -> None:
     if _NOTICES and "error" not in payload:
         payload = {**payload, "notices": list(_NOTICES)}
     # Escaped Unicode round-trips through JSON even on legacy Windows stdout encodings.
-    print(json.dumps(payload, ensure_ascii=True, indent=2))
+    try:
+        with _reader_may_stop(), _report_stream(sys.stdout) as out:
+            print(json.dumps(payload, ensure_ascii=True, indent=2), file=out)
+    except OSError:
+        if "error" not in payload:  # Reporting a failed write can itself fail.
+            raise
 
 
 def _emit_error(error: StoreError, *, command: str | None = None) -> None:
@@ -1030,6 +1056,9 @@ def _init(args: argparse.Namespace) -> int:
 
 
 def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
+    if args.announce and args.json and hasattr(sys.stdout, "reconfigure"):
+        # MCP reads one line of ASCII JSON for the IDs, whatever the command's encoding.
+        sys.stdout.reconfigure(encoding="ascii")
     try:
         if not command_tail:
             raise model.ValidationError("run requires at least one command token after --")
@@ -1049,7 +1078,7 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
             pathway_id = None
         elif args.reason is not None:
             raise model.ValidationError("--reason requires --from")
-        elif args.pathway:
+        elif args.pathway is not None:
             pathway_id = state.resolve_id(args.pathway, "pathway")
         else:
             pathway_id = state.load_ledger().default_pathway_id
@@ -1062,11 +1091,11 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
     def announce(attempt: model.Attempt) -> None:
         from ocura_oss import mcp
 
-        with contextlib.suppress(OSError):  # The run goes on without its reader.
-            print(json.dumps(mcp.identify(attempt)), flush=True)
+        with contextlib.suppress(OSError), _report_stream(sys.stdout) as out:
+            print(json.dumps(mcp.identify(attempt)), file=out)
 
     if not args.json and not args.minimal:
-        print(f"recording under {state.state_dir}")
+        _say(f"recording under {state.state_dir}")
     with supervise.stop_requests_interrupt():
         execution = api.run(
             list(command_tail),
@@ -1094,10 +1123,10 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
             _started=announce if args.announce else None,
         )
     record = execution.record
-    files, lookup_warnings = _log_files(state, record)
+    files, lookup_warnings = _log_files(state, record) if args.json else ({}, ())
     storage_warnings = execution.storage_warnings + lookup_warnings
     for message in storage_warnings:
-        print(f"warning: {message}", file=sys.stderr)
+        _say(f"warning: {message}")
     if args.json:
         payload: dict[str, object] = {
             "run_id": record.id,
@@ -1117,8 +1146,8 @@ def _run(args: argparse.Namespace, command_tail: Sequence[str]) -> int:
         if storage_warnings:
             payload["storage_warnings"] = list(storage_warnings)
         _emit_json(payload)
-    else:
-        _print_run(execution, files)
+    elif not runner.still_showing():
+        _print_run(execution, args.root)
     if record.outcome is model.Outcome.LAUNCH_FAILED:
         return EXIT_LAUNCH_FAILED
     if record.outcome in (model.Outcome.FAILED, model.Outcome.INTERRUPTED):
@@ -1142,38 +1171,38 @@ def _observation_counts(record: model.RunRecord) -> dict[str, int]:
     return {"recorded": saved, "unavailable": len(observations) - saved}
 
 
-def _print_run(execution: runner.RunExecution, files: dict[str, str]) -> None:
+def _print_run(execution: runner.RunExecution, root: str | None) -> None:
+    """Print a short summary to stderr, which leaves stdout to the command's output."""
     record = execution.record
-    print(f"run: {record.id}")
-    print(f"branch point: {execution.branch_point.id}")
-    print(f"pathway: {record.pathway_id}")
-    print(f"outcome: {record.outcome.value}")
-    print(f"duration: {record.duration_seconds:.6f}s")
+    # So that a suggested command finds the same ledger.
+    ending = "" if root is None else f' --root "{root}"'
+    lines = [
+        f"run: {_comparison_run(model.run_summary_from_run(record))}",
+        f"branch point: {execution.branch_point.id}",
+    ]
     if record.observed is not None:
         counts = _observation_counts(record)
-        print(f"mapped values: {counts['recorded']} recorded, {counts['unavailable']} unavailable")
-        print(f"inspect values locally: ocura-oss show {record.id}")
-    if record.output_capture is model.OutputCapture.FULL:
-        print(f"stdout log: {files.get('stdout', 'unavailable')}")
-        print(f"stderr log: {files.get('stderr', 'unavailable')}")
-        print(f"read: ocura-oss logs {record.id}")
+        lines.append(
+            f"mapped values: {counts['recorded']} recorded, {counts['unavailable']} unavailable;"
+            f" details: ocura-oss show {record.id}{ending}"
+        )
+    passed = record.outcome is model.Outcome.PASSED
+    if record.outcome is model.Outcome.LAUNCH_FAILED:
+        lines.append(f"launch error: {record.launch_error_category}")
+    elif record.output_capture is not model.OutputCapture.FULL:
+        lines.append("output: not captured")
+    elif record.stderr_bytes and not (passed and record.stdout_bytes):
+        lines.append(f"read: ocura-oss logs {record.id} --stream stderr{ending}")
+    elif record.stdout_bytes:
+        lines.append(f"read: ocura-oss logs {record.id}{ending}")
     else:
-        print("output: not captured")
-    if record.return_code is not None:
-        print(f"return code: {record.return_code}")
-    if record.launch_error_category is not None:
-        if record.launch_error_category == "interrupted":
-            if record.output_capture is model.OutputCapture.FULL:
-                print("interrupted: partial output retained in the logs above")
-            else:
-                print("interrupted: no output captured")
-        else:
-            print(f"launch error: {record.launch_error_category}")
+        lines.append("output: none")
+    _say("\n".join(lines))
 
 
 def _pathway_summaries(state: store.Store) -> list[model.PathwaySummary]:
     summaries = []
-    recorded_pathways = {record.pathway_id for record in state.list_run_records()}
+    recorded_pathways = state._finalized_pathways()
     for pathway in state.list_pathways():
         summaries.append(
             model.PathwaySummary(
@@ -1252,9 +1281,17 @@ def _runs(args: argparse.Namespace) -> int:
         limit=None if args.all else args.limit,
         tag=args.tag,
         observed=args.observed,
+        oldest_first=args.oldest_first,
     )
+    with _reader_may_stop():  # As in `runs | head`.
+        _print_runs(page, args)
+        print(end="", flush=True)
+    return EXIT_OK
+
+
+def _print_runs(page: store.RunPage, args: argparse.Namespace) -> None:
     if args.json:
-        _emit_json(page.to_dict())
+        _emit_json(page.to_dict(include_command=args.command))
     else:
         for item in page.runs:
             run = item.run
@@ -1262,11 +1299,12 @@ def _runs(args: argparse.Namespace) -> int:
                 f"{run.started_at}  {run.id}  branch_point={item.branch_point_id}"
                 f"  pathway={run.pathway_id}  {_run_phrase(run)}"
                 + (f"  tags={','.join(item.tags)}" if item.tags else "")
+                + (f"  command={json.dumps(item.command)}" if args.command else "")
             )
         if page.next_after is not None:
             print(f"next after: {page.next_after}")
         if page.unfinished_attempts:
-            print(f"unfinished attempts: {page.unfinished_attempts} (may finish behind this page)")
+            print(f"unfinished attempts: {page.unfinished_attempts} (not listed; see `attempts`)")
         if page.newer_runs:
             print(f"runs not listed: {page.newer_runs} (need a newer ocura-oss; see `verify`)")
         if page.unobserved:
@@ -1277,7 +1315,6 @@ def _runs(args: argparse.Namespace) -> int:
             if names:
                 print(f"different {kind} on this page: " + _one_line(", ".join(names)))
         print("verification: records checked; logs not checked")
-    return EXIT_OK
 
 
 def _show(args: argparse.Namespace) -> int:
@@ -1285,7 +1322,7 @@ def _show(args: argparse.Namespace) -> int:
     inspected = state.inspect_run(state.resolve_id(args.run, "run"))
     files, storage_warnings = _log_files(state, inspected.record)
     for message in storage_warnings:
-        print(f"warning: {message}", file=sys.stderr)
+        _say(f"warning: {message}")
     if args.json:
         payload = {**inspected.to_dict(include_command=args.command), "log_files": files}
         if storage_warnings:
@@ -1484,9 +1521,10 @@ def _print_pair(pair: model.RunComparison, *, include_command: bool) -> None:
     if context.source_recorded and context.child_recorded:
         facts = []
         if changed := pair.changed_context:
-            facts.append("changed " + ", ".join(changed))
+            facts.append("changed " + ", ".join(map(model._shown, changed)))
         if unknown := pair.unknown_context:
-            facts.append("recorded on one side only (" + ", ".join(unknown) + ")")
+            names = ", ".join(map(model._shown, unknown))
+            facts.append(f"recorded on one side only ({names})")
         if context.both_dirty:
             facts.append("both runs had uncommitted changes, which are not compared")
         detail = "; ".join(facts) or "unchanged"
@@ -1682,28 +1720,67 @@ def _logs(args: argparse.Namespace) -> int:
         raise StoreError(
             "reading log bytes requires binary stdout; use --info or --json", code="invalid_input"
         )
-    with state.open_verified_log(
+    source_log = state.open_verified_log(
         run_id, stream=args.stream, offset=args.offset, length=args.length
-    ) as source:
-        try:
-            if lines:
-                search = None if args.search is None else os.fsencode(args.search)
-                for number, line in logstorage.select_lines(source, search=search, tail=args.tail):
-                    output.write(line if search is None else b"%d:%b" % (number, line))
-            while chunk := source.read(1024 * 1024):
-                output.write(chunk)
-            output.flush()
-        except OSError as exc:
-            # A reader such as `head` may stop early; Windows can report that as EINVAL.
-            closed = sys.platform == "win32" and exc.errno == errno.EINVAL
-            if not (closed or isinstance(exc, BrokenPipeError)):
-                raise
-            # Keep the interpreter's final flush of stdout from failing as well.
-            with contextlib.suppress(OSError):
-                discard = os.open(os.devnull, os.O_WRONLY)
-                os.dup2(discard, output.fileno())
-                os.close(discard)
+    )
+    with source_log as source, _reader_may_stop():
+        if lines:
+            search = None if args.search is None else os.fsencode(args.search)
+            for number, line in logstorage.select_lines(source, search=search, tail=args.tail):
+                _write_all(output, line if search is None else b"%d:%b" % (number, line))
+        while chunk := source.read(1024 * 1024):
+            _write_all(output, chunk)
+        output.flush()
     return EXIT_OK
+
+
+def _write_all(output: BinaryIO, data: bytes) -> None:
+    remaining = memoryview(data)
+    while remaining:
+        sent = output.write(remaining)
+        if not sent:
+            raise BlockingIOError(errno.EAGAIN, "stdout accepted no data")
+        remaining = remaining[sent:]
+
+
+@contextlib.contextmanager
+def _report_stream(stream: TextIO) -> Iterator[TextIO]:
+    buffer = getattr(stream, "buffer", None)
+    raw = getattr(buffer, "raw", buffer)
+    if not isinstance(stream, io.TextIOWrapper) or type(raw) is not io.FileIO:
+        yield stream  # Console or caller-provided stream, including MCP.
+        stream.flush()
+        return
+    # A private buffer checks short writes even under -u and keeps failed
+    # flushes away from interpreter shutdown. Leave the original descriptor open.
+    stream.flush()
+    errors = "backslashreplace" if stream.errors in ("strict", "surrogateescape") else stream.errors
+    # Handle a closed reader only during close, never inside the command.
+    report = open(  # noqa: SIM115
+        stream.fileno(), "w", encoding=stream.encoding, errors=errors, closefd=False
+    )
+    try:
+        yield report
+    finally:
+        with _reader_may_stop():
+            report.close()
+
+
+@contextlib.contextmanager
+def _reader_may_stop() -> Iterator[None]:
+    """Let what reads stdout, such as `head`, stop before the output ends."""
+    try:
+        yield
+    except OSError as exc:
+        if not reader_stopped(exc):
+            raise
+
+
+def _say(text: str) -> None:
+    """Print our own lines to stderr. Nothing fails when they cannot be read there."""
+    if sys.stderr is not None:  # Without one, print() would use stdout.
+        with contextlib.suppress(OSError), _report_stream(sys.stderr) as out:
+            print(text, file=out)
 
 
 def _change_log_storage(args: argparse.Namespace) -> int:

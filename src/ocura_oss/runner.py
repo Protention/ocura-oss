@@ -6,19 +6,29 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
+import io
+import math
 import os
 import subprocess
 import sys
 import threading
 import time
+import weakref
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain
-from typing import BinaryIO
+from typing import IO, Any, BinaryIO
 
 from ocura_oss import logstorage, model, observe, supervise
 from ocura_oss.context import capture as capture_context
-from ocura_oss.errors import ExecutionState, classify_os_error, with_execution
+from ocura_oss.errors import (
+    ExecutionState,
+    classify_os_error,
+    reader_stopped,
+    with_execution,
+)
 from ocura_oss.store import (
     STATE_DIR_NAME,
     Store,
@@ -29,6 +39,8 @@ from ocura_oss.store import (
 
 _PUMP_CHUNK = 65536
 _STOP_TIMEOUT = 5.0
+_UNBUFFERED = (io.FileIO, getattr(io, "_WindowsConsoleIO", io.FileIO))
+_PUMPS: weakref.WeakSet[_Pump] = weakref.WeakSet()  # Those with a thread still at work.
 
 _LAUNCH_CATEGORIES: tuple[tuple[type[BaseException], str], ...] = (
     (FileNotFoundError, "executable_not_found"),
@@ -212,8 +224,9 @@ def run_command(
         )
         ids = {"run_id": run_id, "branch_point_id": branch_point_id, "pathway_id": pathway.id}
         storage_warnings: tuple[str, ...] = ()
+        pumps: list[_Pump] = []
         with (
-            store._recording(attempt),
+            store._recording(attempt) as lock,
             supervise.stops_held() as stopped,
             observe.reporting(reading) as launch,
             contextlib.ExitStack() as logs,
@@ -252,7 +265,17 @@ def run_command(
                 launch,
                 None if started is None else lambda: started(attempt),
                 stopped,
+                pumps,
+                lock,
             )
+            for pump in pumps:
+                if pump.log_failure is not None:
+                    _finish_showing(pumps, interrupted)
+                    raise StoreError(
+                        f"the log of {run_id} is incomplete: {pump.log_failure.strerror};"
+                        " `recover` records the run with what was saved",
+                        code=classify_os_error(pump.log_failure),
+                    )
             logs.close()
             duration = max(counter() - started_counter, 0.0)
             finished_at = clock()
@@ -320,6 +343,13 @@ def run_command(
             # Last, and while still holding the attempt's lock: a reader then sees
             # either a live attempt or a complete run and branch point.
             store._remove_attempt(attempt.id)
+        _finish_showing(pumps, interrupted)
+        for pump in pumps:
+            if pump.failure is not None:
+                raise StoreError(
+                    f"{run_id} is recorded, but showing its output failed: {pump.failure}",
+                    code="io_error",
+                )
         return RunExecution(
             record=record, branch_point=branch_point, storage_warnings=storage_warnings
         )
@@ -336,11 +366,14 @@ def _execute(
     launch: observe.Launch | None = None,
     started: Callable[[], None] | None = None,
     stopped: Callable[[], bool] = lambda: False,
+    pumps: list[_Pump] | None = None,
+    lock: int | None = None,
 ) -> tuple[int | None, str | None, bool]:
     """Launch the process, drain its output, and normalize how it ended.
 
     A missing log handle means that stream is not retained. *stopped* says whether a
-    stop request was held back during the launch, and holds back no more. Returns
+    stop request was held back during the launch, and holds back no more. *pumps*
+    receives what copies the output. It can still be showing the end when this returns
     ``(return_code, launch_category, interrupted)``.
     """
     echo_out = getattr(sys.stdout, "buffer", None) if mirror else None
@@ -358,6 +391,8 @@ def _execute(
             stdout=subprocess.PIPE if mirror else (stdout_handle or subprocess.DEVNULL),
             stderr=subprocess.PIPE if mirror else (stderr_handle or subprocess.DEVNULL),
             shell=False,
+            # A command that outlives its recorder keeps the attempt locked until it ends.
+            pass_fds=() if lock is None or os.name != "posix" else (lock,),
         )
     except (OSError, ValueError) as exc:
         return None, categorize_launch_error(exc), stopped()
@@ -367,21 +402,13 @@ def _execute(
     interrupted = False
     finished = False
     return_code: int | None = None
-    pumps: list[threading.Thread] = []
+    pumps = [] if pumps is None else pumps
     if mirror:
         assert process.stdout is not None and process.stderr is not None
-        pumps.append(
-            threading.Thread(
-                target=_pump, args=(process.stdout, stdout_handle, echo_out), daemon=True
-            )
-        )
-        pumps.append(
-            threading.Thread(
-                target=_pump, args=(process.stderr, stderr_handle, echo_err), daemon=True
-            )
-        )
-        for thread in pumps:
-            thread.start()
+        pumps.append(_Pump(process.stdout, stdout_handle, echo_out))
+        pumps.append(_Pump(process.stderr, stderr_handle, echo_err))
+        for pump in pumps:
+            pump.start()
 
     try:
         if stopped():
@@ -399,12 +426,8 @@ def _execute(
     finally:
         # First, so that nothing the command started still holds the output pipes.
         tether.release(command_finished=finished)
-        for thread in pumps:
-            thread.join(timeout=_STOP_TIMEOUT)
-        for stream in (process.stdout, process.stderr):
-            if stream is not None:
-                with contextlib.suppress(OSError, ValueError):
-                    stream.close()
+        for pump in pumps:
+            pump.finish_log()
 
     return return_code, None, interrupted
 
@@ -436,24 +459,140 @@ def _stop_process(process: subprocess.Popen) -> None:
             process.wait(timeout=_STOP_TIMEOUT)
 
 
-def _pump(source: BinaryIO, sink: BinaryIO | None, echo: BinaryIO | None) -> None:
-    """Copy one output stream to its log file and, optionally, the console.
+class _Pump:
+    """Copies one output stream to its log file and, optionally, the console.
 
-    Each read returns what the command has written so far: ``source.read`` would
-    hold output back until a whole chunk had arrived or the command had exited.
+    One thread does both, at the pace of what reads the console. A slow reader, such as
+    a pager, can hold it up. Once the command has ended, a second thread therefore logs
+    what is left, and either of them shows it.
     """
-    try:
-        while chunk := os.read(source.fileno(), _PUMP_CHUNK):
-            if sink is not None:
+
+    def __init__(self, source: IO[bytes], sink: BinaryIO | None, echo: Any) -> None:
+        self.failure: BaseException | None = None
+        self.log_failure: OSError | None = None
+        self._source = source
+        self._sink = sink
+        self._logged = False
+        self._waiting = False
+        # Skip the buffer of Python's own streams. A thread that still waits inside one
+        # when Python exits is a fatal error. A stream that a program made stays as it is.
+        raw = echo.raw if type(echo) is io.BufferedWriter else echo
+        self.unbuffered = type(raw) in _UNBUFFERED
+        self._echo = raw if self.unbuffered else echo
+        self._unshown: deque[bytes] = deque()
+        self._reading = threading.Lock()
+        self._showing = threading.Lock()
+        _PUMPS.add(self)
+
+    def start(self) -> None:
+        threading.Thread(target=self._copy, daemon=True).start()
+
+    def finish_log(self) -> None:
+        """Log what is left. A program that the command left running can hold this up."""
+        self.start()
+        if _poll(lambda: self._logged, time.monotonic() + _STOP_TIMEOUT):
+            return
+        # Once the reader waits for more, all that the command wrote is logged, and only
+        # a program it left running holds the pipe. It stays open: on Windows, closing a
+        # pipe that is being read would block until that program ends.
+        if not _poll(lambda: self._logged or self._waiting, time.monotonic() + _STOP_TIMEOUT):
+            self._fail_log(TimeoutError(errno.ETIMEDOUT, "timed out draining command output"))
+
+    def _fail_log(self, exc: OSError | ValueError) -> None:
+        if self._sink is not None and self.log_failure is None:
+            self.log_failure = exc if isinstance(exc, OSError) else OSError(errno.EIO, str(exc))
+
+    def has_shown_all(self) -> bool:
+        return not self._unshown and not self._showing.locked()
+
+    def _copy(self) -> None:
+        # Only a program that the command left running can fill this up.
+        while len(self._unshown) < 1000:
+            with self._reading:
+                if self._logged:  # The other reader already reached EOF.
+                    return
                 try:
-                    sink.write(chunk)
-                    sink.flush()
-                except (OSError, ValueError):
-                    break
-            if echo is not None:
-                with contextlib.suppress(OSError, ValueError):
-                    echo.write(chunk)
-                    echo.flush()
-    finally:
-        with contextlib.suppress(OSError, ValueError):
-            source.close()
+                    # This returns what the command has written so far. ``source.read``
+                    # would hold it back until a whole chunk had arrived or it had exited.
+                    self._waiting = True
+                    chunk = os.read(self._source.fileno(), _PUMP_CHUNK)
+                    self._waiting = False
+                except (OSError, ValueError) as exc:
+                    self._fail_log(exc)
+                    chunk = b""
+                if not chunk:
+                    self._logged = True
+                    with contextlib.suppress(OSError, ValueError):
+                        self._source.close()
+                    return
+                self._log(chunk)
+                self._unshown.append(chunk)
+            self._show()
+
+    def _log(self, chunk: bytes) -> None:
+        if self._sink is None or self.log_failure is not None:
+            return
+        try:
+            if self._sink.write(chunk) != len(chunk):
+                raise OSError(errno.EIO, "short log write")
+            self._sink.flush()
+        except (OSError, ValueError) as exc:  # The command goes on without its log.
+            self._fail_log(exc)
+            with contextlib.suppress(OSError, ValueError):
+                self._sink.close()  # Or what it still holds would fail again later.
+            self._sink = None
+
+    def _show(self) -> None:
+        # One thread at a time shows everything, in order. The other goes on logging.
+        while self._unshown and self._showing.acquire(blocking=False):
+            try:
+                if self._unshown:  # The other one may have just shown it.
+                    self._write(self._unshown.popleft())
+            finally:
+                self._showing.release()
+
+    def _write(self, chunk: bytes) -> None:
+        try:
+            while self._echo is not None and chunk:
+                sent = self._echo.write(chunk)
+                if not self.unbuffered:
+                    self._echo.flush()
+                    if sent is None:  # Some custom streams do not report a count.
+                        break
+                if sent == 0:
+                    raise OSError(errno.EIO, "display accepted no bytes")
+                if sent is None:  # It is full, and set not to wait.
+                    time.sleep(0.01)
+                chunk = chunk[sent or 0 :]
+        except ValueError:
+            pass  # It is closed, or cannot decode this part. The next one may fit.
+        except BaseException as exc:  # A program's own stream can raise anything.
+            self._echo = None
+            if not reader_stopped(exc):
+                self.failure = exc  # Such as a full disk.
+
+
+def still_showing() -> bool:
+    """Whether a stop request left output that nothing reads. More would have to wait too."""
+    return not all(pump.has_shown_all() for pump in _PUMPS)
+
+
+def _finish_showing(pumps: Sequence[_Pump], interrupted: bool) -> None:
+    """Wait until all output has been shown.
+
+    This does not wait long after a stop request, or for a stream that a program made,
+    which may need the thread that waits here. A stop request now ends only the display.
+    """
+    soon = time.monotonic() + _STOP_TIMEOUT
+    with contextlib.suppress(KeyboardInterrupt):
+        for pump in pumps:
+            _poll(pump.has_shown_all, math.inf if pump.unbuffered and not interrupted else soon)
+
+
+def _poll(done: Callable[[], bool], end: float) -> bool:
+    """Say whether *done* by the time *end*, in short sleeps so a stop request is noticed."""
+    pause = 0.0005
+    while not (found := done()) and time.monotonic() < end:
+        time.sleep(pause)
+        pause = min(pause * 2, 0.05)
+    return found

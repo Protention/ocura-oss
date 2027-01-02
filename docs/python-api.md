@@ -1,6 +1,6 @@
 # Python API reference
 
-Version 0.10.0.
+Version 0.11.0.
 
 Version 0.7 adds opt-in compression, storage metadata, and conversion
 methods. See [log compression](autocompression.md).
@@ -29,7 +29,7 @@ Declared parameter mappings require nonempty string values. Keys must begin with
 
 Identifier parameters take full identifiers. The shortened identifiers that the CLI accepts are expanded by [`Store.resolve_id`](#storeresolve_id).
 
-Use these operations from a script or an AI agent inside its existing execution environment. The [automation guide](automation.md) describes caller responsibilities; the [training example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md) on the separate `examples/0.10` branch supplies PyTorch/JAX workloads with an optional local Ray executor.
+Use these operations from a script or an AI agent inside its existing execution environment. The [automation guide](automation.md) describes caller responsibilities; the [training example](https://github.com/Protention/ocura-oss/blob/examples/0.11/examples/autoregressive/README.md) on the separate `examples/0.11` branch supplies PyTorch/JAX workloads with an optional local Ray executor.
 
 ## Workflow example
 
@@ -194,6 +194,10 @@ Run one trusted local command and record terminal evidence.
 A `StoreError` for invalid parameter data or an operating-system failure is also a
 `ValidationError` or `OSError`, the type `run()` raised for it before.
 
+With `mirror=True`, `run()` can also raise it once the command has ended. If a log could
+not be written in full, its `execution` is `unknown`, and `recover()` records the run. If
+only showing the output failed, it is `recorded`. The command ran to its end either way.
+
 If observations are requested on a schema 3 ledger, `run` raises `StoreError` before
 creating a child or launching the workload. Use `observe=False` to keep working
 with an older reader. See [recovery across releases](state-and-verification.md#earlier-releases).
@@ -230,7 +234,7 @@ execution failure can leave the child pathway in place, even with no run recorde
 imply that no child was created. Repeating the combined call creates another
 child; no automatic retry occurs. See [recovery guidance](automation.md#handle-uncertain-execution-without-duplicate-work).
 
-The child runs with `shell=False` and the project root as its working directory. It inherits the invoking process environment. With `observe=True`, mapped environment values can enter the record even if `capture=False`.
+The child runs with `shell=False` and the project root as its working directory. A bare program name is [looked up on `PATH`](cli.md#run). The child inherits the invoking process environment. With `observe=True`, mapped environment values can enter the record even if `capture=False`.
 
 Stdout and stderr are stored separately under `.ocura-oss/logs/` by default. With `capture=False`, the record has `output_capture` set to `OutputCapture.NONE` and `None` in its six log fields. `mirror=True` still streams the output. With `minimal=True`, both capture and mirroring are disabled, even if requested.
 
@@ -496,7 +500,7 @@ What recovery writes depends on how far the recorder got:
 
 An abandoned run record has `None` for `finished_at`, `duration_seconds`, `return_code`, and `launch_error_category`. Output captured before the recorder stopped is retained and measured, so it verifies afterward.
 
-Attempts that a live process is still recording are left alone, so recovery is safe while other runs are in flight. Call it only after the abandoned command itself has stopped: a command that outlived its recorder can keep writing to logs that recovery has measured.
+Attempts that a live process is still recording are left alone, so recovery is safe while other runs are in flight. On Linux and macOS that includes a command that outlived its killed recorder. See [when the recorder stops](state-and-verification.md#when-the-recorder-stops).
 
 #### Example
 
@@ -839,14 +843,14 @@ anything.
 store.list_runs(
     *, pathway_id: str | None = None, outcome: Outcome | None = None,
     after: str | None = None, limit: int | None = 100, tag: str | None = None,
-    observed: Iterable[str | ObservedFilter] = (),
+    observed: Iterable[str | ObservedFilter] = (), oldest_first: bool = False,
 ) -> RunPage
 store.inspect_run(run_id: str) -> RunInspection
 ```
 
 `RunPage` contains `runs: tuple[ListedRun, ...]`, `next_after: str | None`,
 `unfinished_attempts: int` and `newer_runs: int` (runs that need a later reader).
-Each page also gives two counts across the query. `unmapped: int` counts runs
+Each page also gives two counts across finished runs in the query. `unmapped: int` counts runs
 missing a requested mapping. `unobserved: int` counts runs with all the mappings
 but at least one missing value. Other filters and known mismatches exclude
 runs from both counts. `observed` takes the filters
@@ -859,14 +863,15 @@ on this page**. A typed and an untyped reading count as different here.
 `to_dict()` omits each empty tuple and converts nonempty tuples to lists.
 Use `limit=None` without a cursor to check all returned matches together.
 
-Each `ListedRun` holds `branch_point_id: str`,
-`run: RunSummary`, and the run's `tags: tuple[str, ...]`. `RunInspection` contains
+Each `ListedRun` holds `branch_point_id: str`, `run: RunSummary`, the run's
+`tags: tuple[str, ...]` and its recorded `command: tuple[str, ...]`. `RunInspection` contains
 `record: RunRecord`, `pathway: Pathway`, `branch_point: BranchPoint | None`,
 `children: tuple[Pathway, ...]`, and `note: Note | None`. These result
-types live in `ocura_oss.store`. Their `to_dict()` methods include verification scope. `RunInspection.to_dict(include_command=True)`
-includes command arguments, which are omitted by default.
+types live in `ocura_oss.store`. Their `to_dict()` methods include verification scope.
+`to_dict(include_command=True)` includes command arguments, which are omitted by default.
 
-Listing orders runs by branch point timestamp and ID, checks every scanned branch point record,
+Listing puts the newest run first, by branch point timestamp and ID; `oldest_first=True`
+reverses that. It checks every scanned branch point record,
 retains earlier failures, and keeps at most `limit + 1` candidates; `limit=None`
 returns every match from one scan. *after* is a branch point ID, normally a page's
 `next_after`. Inspection validates one selected run and its lineage and scans for
@@ -923,7 +928,7 @@ store.has_terminal_evidence(
 ) -> bool
 ```
 
-Return whether any listed run records the supplied pathway ID.
+Return whether the pathway has a finished run.
 
 #### Parameters
 
@@ -933,13 +938,13 @@ Return whether any listed run records the supplied pathway ID.
 
 #### Returns
 
-`True` when at least one run record names the pathway, otherwise `False`.
+`True` when a run on the pathway has a matching terminal branch point, otherwise `False`.
 
 #### Raises
 
-`StoreError` if run record listing fails.
+`StoreError` if listing runs or branch points fails.
 
-The result reflects run record membership only. Pathway loading and log verification are separate operations.
+Pathway loading and log verification are separate operations.
 
 ### `Store.resolve_log_path`
 
@@ -1252,7 +1257,7 @@ Return unfinished attempts with their state, ordered by start time and then iden
 
 #### Returns
 
-A list of `(attempt, state)` pairs. The state is `AttemptState.RUNNING` while a live process is recording the attempt and `AttemptState.ABANDONED` once that process has stopped without finalizing it. A finalized attempt is a run record and is not listed.
+A list of `(attempt, state)` pairs. The state is `AttemptState.RUNNING` while the attempt's recorder is alive or, on Linux and macOS, its command still runs. It is `AttemptState.ABANDONED` once they have stopped without finalizing it. A finalized attempt is a run record and is not listed.
 
 #### Raises
 
@@ -1709,13 +1714,13 @@ give `StreamDelta(0, 0, False)`. `to_dict()` returns the three fields and
 | `parameters`, `observed` | Mappings of categories to tuples of names as in the [two-run view](cli.md#two-specific-runs). `observed` is `None` without mappings |
 | `command` | `CommandDelta` with token differences, or `None` if either run masked arguments. No child-specific label check |
 | `context` | Full `ContextDelta`. The existing `source` and `child` fields here mean left and right |
-| `changed_context` | Tuple of changed fact names with file paths grouped as `files` |
-| `unknown_context` | Tuple of one-sided fact names when both runs recorded context, with the same grouping |
+| `changed_context` | Tuple of changed fact names, such as `file:data.csv` |
+| `unknown_context` | Tuple of one-sided fact names when both runs recorded context |
 | `output` | Mapping from `stdout` and `stderr` to `StreamDelta` |
 
 `to_dict(*, include_command=False)` returns the [two-run JSON view](cli.md#two-specific-runs).
-Use this method for a summary. The Python objects themselves can hold file names,
-context values and command tokens.
+Use this method for a summary. The Python objects themselves can hold context
+values and command tokens.
 
 ### `ocura_oss.ChildComparison`
 
@@ -1985,7 +1990,7 @@ The destination is retained when it was created before the failure.
 ocura_oss.__version__: str
 ```
 
-Installed package version. This release reports `"0.10.0"`.
+Installed package version. This release reports `"0.11.0"`.
 
 ## Typing
 

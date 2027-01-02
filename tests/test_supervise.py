@@ -4,6 +4,7 @@
 
 import _thread
 import contextlib
+import io
 import json
 import os
 import signal
@@ -12,21 +13,24 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from ocura_oss import api, runner, supervise
+from ocura_oss.model import Outcome
 from ocura_oss.store import Store
 
 WAIT_SECONDS = 30.0
 
-# Appends to a file for as long as it lives, so a test can tell whether it still does.
+# Appends to a file, and prints, for as long as it lives, so a test can tell whether it does.
 BEAT = (
     "import sys, time\n"
     "while True:\n"
     "    with open(sys.argv[1], 'ab') as stream:\n"
     "        stream.write(b'.')\n"
+    "    print('beat', flush=True)\n"
     "    time.sleep(0.05)\n"
 )
 # Starts a beat of its own and reports its process id; a third argument keeps it waiting.
@@ -157,6 +161,15 @@ class RecorderTests(unittest.TestCase):
         self.addCleanup(self.reap, recorder)
         wait_until(lambda: size(self.beat) > 0, "the command starts")
         return recorder
+
+    def send_stop(self, recorder):
+        if sys.platform != "win32":
+            recorder.send_signal(signal.SIGTERM)
+            return
+        try:
+            os.kill(recorder.pid, signal.CTRL_BREAK_EVENT)
+        except OSError as exc:
+            self.skipTest(f"no console to deliver Ctrl+Break through: {exc}")
 
     def reap(self, recorder):
         if recorder.poll() is None:
@@ -306,11 +319,30 @@ class RecorderTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Ctrl+Break is a Windows console event")
     def test_ctrl_break_stops_the_command_and_records_the_run(self):
         recorder = self.record(BEAT, self.beat, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-        try:
-            os.kill(recorder.pid, signal.CTRL_BREAK_EVENT)
-        except OSError as exc:
-            self.skipTest(f"no console to deliver Ctrl+Break through: {exc}")
+        self.send_stop(recorder)
         self.assert_interrupted(recorder)
+
+    def test_a_stop_request_ends_a_run_whose_output_nobody_reads(self):
+        windows = sys.platform == "win32"
+        child = "import time; print('x' * 1_000_000, flush=True); time.sleep(120)"
+        recorder = subprocess.Popen(
+            [sys.executable, "-m", "ocura_oss", "run", "--root", str(self.root)]
+            + ["--", sys.executable, "-c", child],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0,
+        )
+        self.addCleanup(self.reap, recorder)
+        logs = self.root / ".ocura-oss" / "logs"
+        wait_until(
+            lambda: any(size(log) and is_quiet(log) for log in logs.glob("*.stdout.log")),
+            "nothing takes the output any more",
+        )
+        self.send_stop(recorder)
+        self.assertEqual(recorder.wait(timeout=WAIT_SECONDS), 1)
+        (run,) = self.store.list_run_records()
+        self.assertEqual(run.outcome, Outcome.INTERRUPTED)
+        self.assertEqual(self.store.list_attempts(), [])
 
     @unittest.skipUnless(
         sys.platform in ("win32", "linux"),
@@ -350,6 +382,22 @@ supervise.Tether.attach = delayed
         # The recorder has exited; the beat its command started must still be growing.
         before = size(self.beat)
         wait_until(lambda: size(self.beat) > before, "the started beat is still alive")
+
+    def test_a_program_left_running_does_not_cost_the_command_its_result(self):
+        # Like a server, it holds both output pipes, prints to one and is silent on the other.
+        start = START_BEAT.replace(", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL", "")
+        console = types.SimpleNamespace(buffer=io.BytesIO())
+        with (
+            mock.patch.object(runner, "_STOP_TIMEOUT", 0.5),
+            contextlib.redirect_stdout(console),
+            contextlib.redirect_stderr(console),
+        ):
+            command = [sys.executable, "-c", start, str(self.beat), str(self.pid_file)]
+            done = api.run(command, root=self.root, mirror=True)
+        self.assertIs(done.record.outcome, Outcome.PASSED)
+        self.assertTrue(self.store.verify_state().ok)
+        before = size(self.beat)
+        wait_until(lambda: size(self.beat) > before, "the program is still running")
 
     @unittest.skipUnless(sys.platform == "win32", "Windows suspended launch fallback")
     def test_unavailable_windows_supervision_still_runs_the_command_once(self):

@@ -1,8 +1,8 @@
 # Record and inspect a small history
 
 This repository-only example uses the discovery and naming interfaces from Ocura OSS 0.8.
-Run it with Ocura OSS 0.9 installed from PyPI or this checkout. It needs no
-optional dependencies and is excluded from the package distributions.
+Install the matching package from the checkout root with `python -m pip install .`.
+The example needs no optional dependencies and is excluded from the package distributions.
 
 From the checkout root, create a small demonstration and inspect it:
 
@@ -18,7 +18,7 @@ ran the demo, use only the second command. Archive mode requires a stable ledger
 with no writers or unfinished attempts.
 
 This is the core repository's primary example. Fuller development, training, and
-replay demonstrations live on [`examples/0.10`](https://github.com/Protention/ocura-oss/tree/examples/0.10);
+replay demonstrations live on [`examples/0.11`](https://github.com/Protention/ocura-oss/tree/examples/0.11);
 see the [use-case catalog](../../docs/use-cases.md).
 
 ## Inspect your own ledger

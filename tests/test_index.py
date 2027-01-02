@@ -25,7 +25,7 @@ import sys
 from ocura_oss.store import Store
 store = Store(sys.argv[1])
 for _ in range(40):
-    print(*(item.run.id for item in store.list_runs(limit=None).runs))
+    print(*(item.run.id for item in store.list_runs(limit=None, oldest_first=True).runs))
 """
 # Stops without warning after changed pages have reached the file, before the commit.
 KILLED = """
@@ -58,14 +58,15 @@ class IndexTests(unittest.TestCase):
     def listings(self, **options):
         """Ask everything the index answers, the way `runs` and `show` ask it."""
         store = Store(self.root, **options)
-        first = store.list_runs(limit=2)
-        child = store.list_runs(limit=None).runs[-2].run
+        first, oldest = store.list_runs(limit=2), store.list_runs(limit=1, oldest_first=True)
+        child = store.list_runs(limit=None).runs[1].run
         return [
             first.to_dict(),
             store.list_runs(limit=2, after=first.next_after).to_dict(),
             store.list_runs(outcome=model.Outcome.FAILED).to_dict(),
             store.list_runs(pathway_id=child.pathway_id, limit=None).to_dict(),
             store.inspect_run(child.id).to_dict(),
+            store.list_runs(limit=2, after=oldest.next_after, oldest_first=True).to_dict(),
         ]
 
     def scanned(self):
@@ -115,9 +116,8 @@ class IndexTests(unittest.TestCase):
                 for _ in range(40):
                     self.store._index().discard()
                     time.sleep(0.002)
-        everything = [
-            item.run.id for item in Store(self.root, archive=True).list_runs(limit=None).runs
-        ]
+        settled = Store(self.root, archive=True).list_runs(limit=None, oldest_first=True)
+        everything = [item.run.id for item in settled.runs]
         for reader in readers:
             self.assertEqual((reader.result().returncode, reader.result().stderr), (0, ""))
             pages = [line.split() for line in reader.result().stdout.splitlines()]

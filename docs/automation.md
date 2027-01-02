@@ -1,6 +1,6 @@
 # Scripts and AI agents
 
-Version 0.10.0.
+Version 0.11.0.
 
 Version 0.8 renamed stored IDs and JSON keys; the [naming guide](naming-migration.md)
 maps the names used before 0.8.
@@ -9,11 +9,15 @@ Ocura OSS can be called from a shell, a Python program, or an AI agent's existin
 command tool. Use it when you want a durable record connecting a baseline to later
 variations, with reasons, outputs, and verification.
 
-An agent whose client speaks the Model Context Protocol can also read the ledger
-through [`ocura-oss mcp`](cli.md#mcp), which offers `runs`, `show`, `logs`, `compare`,
-`verify`, and `attempts` as tools, and keep a run's [note and tags](cli.md#note-and-tag)
-with `note` and `tag`. It can record runs only if the server was started with
-[`--allow-run`](cli.md#let-a-client-record-runs). Otherwise, use the commands below.
+A coding agent with a shell needs no setup. Tell it once, for example in `AGENTS.md`:
+
+> Record runs with `ocura-oss run -- COMMAND`. Retry with `--from` and `--reason`,
+> so attempts stay linked.
+
+The text output names the run, its branch point and the log to read. Use `--json` in
+scripts, or if a smaller model misreads the text. For a client without a shell, use
+[`ocura-oss mcp`](cli.md#mcp). It can record runs only if you start it with
+[`--allow-run`](cli.md#let-a-client-record-runs).
 
 ## Decide what a job may save
 
@@ -51,9 +55,9 @@ reading's `source` and `type` in `show` or use `runs --all` from the CLI.
 Treat `show`, `logs` and branch comparisons as potential disclosures to the
 caller, including through MCP. `--archive` still permits reads. If an agent
 only needs a comparison, consider sharing the reviewed two-ID summary
-without `--command`. Check even the names and IDs before sharing.
+without `--command`. Check even the names, file paths and IDs before sharing.
 
-## Command workflow
+## Workflow for scripts
 
 1. Call `init --json` once and retain the project root and default pathway ID.
 2. Execute the baseline through `run --json`; retain its branch point ID, returned
@@ -94,10 +98,8 @@ declaration does both. A program that builds the argument list itself needs no
 quoting; a PowerShell command line must quote the placeholder. Handle nonzero exits: `run` still returns a recorded result for a failed
 command, interruption, or launch failure. See [CLI](cli.md).
 
-Keep captured workloads in the foreground. Wait for children that inherit stdout
-or stderr before the command returns. Launch any child that must keep running with
-both streams redirected elsewhere.
-JSON output does not change this requirement; see
+Redirect the output of any program that must keep running after the command returns,
+such as a server. With `--json`, what it prints later changes the saved log; see
 [when the command finishes](state-and-verification.md#when-the-command-finishes).
 
 To stop a run early, send the `run` process `SIGTERM`, or Ctrl+Break on Windows:
@@ -105,9 +107,9 @@ it stops the command and still returns a recorded `interrupted` result. If a `ru
 process is killed instead, its attempt remains unfinished. `attempts --json` lists it, `verify --json` reports it as a problem, and
 `recover --json` closes it as `abandoned` once the command itself has stopped.
 
-On the `examples/0.10` branch, the [CI-report example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/ci_report/README.md) demonstrates a failed test
+On the `examples/0.11` branch, the [CI-report example](https://github.com/Protention/ocura-oss/blob/examples/0.11/examples/ci_report/README.md) demonstrates a failed test
 run, a reasoned fix through the combined operation, and later inspection without
-rerunning the work. The [autoregressive example](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md) is an executable
+rerunning the work. The [autoregressive example](https://github.com/Protention/ocura-oss/blob/examples/0.11/examples/autoregressive/README.md) is an executable
 client of this interface, with PyTorch/JAX choices and an optional Ray Core executor.
 See [use cases](use-cases.md) for the separate checkout and requirements.
 The [Python API](python-api.md) provides the same operations with typed results.
@@ -186,7 +188,8 @@ ocura-oss show <run-id> --root ./experiment --json-errors
 ocura-oss logs <run-id> --root ./experiment --offset 0 --length 256
 ```
 
-`runs --all` keeps every finalized attempt, including failed retries; `pathways`
+`runs --all` keeps every finalized attempt, including failed retries. Add `--command`
+to see what each one ran. `pathways`
 also exposes planned variations with no run. `show` returns the selected run,
 its pathway, branch point, and child pathways. Discovery verifies records and
 lineage, not log contents. A bounded log read verifies the entire selected stream
@@ -195,7 +198,8 @@ mean bounded verification I/O. Use `verify` for a whole-ledger check.
 
 To compare two attempts, pass their full run IDs to `compare RUN_A RUN_B --json-errors`
 or the MCP `compare` tool's `runs` array. Check `left.id` and `right.id` in order.
-Each `output` stream has a `changed` flag. Treat `null` as unknown. Use `logs`
+For changed files, `context.changed` now contains entries such as `file:settings.json`
+in place of the single `files` entry. Each `output` stream has a `changed` flag. Treat `null` as unknown. Use `logs`
 with those same IDs to inspect the actual evidence.
 
 To review planned variations, pin the baseline with `compare --from BRANCH_POINT_ID`.
@@ -203,10 +207,11 @@ It returns the latest run on each child pathway. Bare `compare` selects the newe
 source with children, which may belong to a different experiment. A successful
 exit can still mean `no_branch` or `partial`. Check `state` and the selected run IDs.
 
-For a large history, `runs --limit N --after ID` pages by branch point timestamp
-and ID. A walk in which every page reports `unfinished_attempts: 0` lists every
-run that finished before its last page; otherwise list again once those runs
-finish or `recover` closes them. A series of reads is not a transaction or a frozen snapshot.
+For a large history, `runs --limit N --after ID` pages back from the newest run. To
+pick up runs that finish later, resume with `--oldest-first --after ID`; the
+[CLI reference](cli.md#runs-and-show) explains how unfinished attempts affect a walk.
+In Python, pass `oldest_first=True` to keep following new runs.
+Keep the same order for the entire walk. New runs can appear between reads.
 For a stable copy with no writers or unfinished attempts, pass `--archive` to read
 without creating ledger locks.
 

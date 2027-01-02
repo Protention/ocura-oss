@@ -1543,7 +1543,7 @@ class RunComparison:
     """Two finished runs in caller order. Their relationship is recorded separately.
 
     Labels and observations are grouped by name only. A masked command cannot
-    be compared. The text and JSON views omit context values and file names.
+    be compared. The text and JSON views name context facts without their values.
     """
 
     left: RunSummary
@@ -1556,16 +1556,12 @@ class RunComparison:
     output: Mapping[str, StreamDelta]
 
     def _context_names(self, *, missing: bool) -> tuple[str, ...]:
-        names = {
-            "files" if name.startswith("file:") else name
-            for name, sides in self.context.changed.items()
-            if (None in sides.values()) == missing
-        }
-        return tuple(sorted(names))
+        facts = self.context.changed.items()
+        return tuple(sorted(name for name, sides in facts if (None in sides.values()) == missing))
 
     @property
     def changed_context(self) -> tuple[str, ...]:
-        """Facts measured on both sides that differ, grouping file names together."""
+        """Facts measured on both sides that differ, such as ``file:data.csv``."""
         return self._context_names(missing=False)
 
     @property

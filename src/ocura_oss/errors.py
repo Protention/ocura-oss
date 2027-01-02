@@ -76,6 +76,13 @@ def classify_os_error(error: OSError) -> str:
     return "io_error"
 
 
+def reader_stopped(error: BaseException) -> bool:
+    """Whether what reads a pipe has closed it, as `head` does once it has enough."""
+    # Windows can report that as EINVAL.
+    closed = sys.platform == "win32" and getattr(error, "errno", None) == errno.EINVAL
+    return closed or isinstance(error, BrokenPipeError)
+
+
 def recovery_action(code: str, execution: ExecutionState) -> str:
     """Suggest inspection first whenever the command may already have run."""
     if execution == "unknown":

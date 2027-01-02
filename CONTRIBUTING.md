@@ -41,19 +41,27 @@ python -m twine check dist/*
 ```
 
 Continuous integration runs the tests on Linux, macOS, and Windows for each supported
-Python version, and runs the remaining checks once. It then installs the built wheel
-and the built source distribution on all three systems and runs the tests against the
-installed copy. It also runs the README's commands in bash and in both PowerShell
-versions, using `.github/scripts/quickstart.sh` and `.github/scripts/quickstart.ps1`.
-When you change a command that the README shows, update those two scripts to match.
+Python version. It runs the remaining checks once, and checks types for each of those
+systems. It then installs the built wheel and the built source distribution on all three
+systems and runs the tests against the installed copy. It also installs the wheel in a
+virtual environment, as the README says to, and activates it in bash and in both
+PowerShell versions. There it runs the README's commands, using
+`.github/scripts/quickstart.sh` and `.github/scripts/quickstart.ps1`, and
+`.github/scripts/environment.py` checks that runs start that environment's programs.
+When you change a command that the README shows, update the two quickstart scripts to match.
+
+You do not need a Mac to test on one. Every pull request runs the suite on GitHub's macOS
+machines, and `gh workflow run ci.yml --ref BRANCH` runs it on a pushed branch without one.
+`.github/scripts/macos.py` adds what the suite leaves out there, such as Ctrl+C in a real
+terminal and the `PATH` that an app gets.
 
 The test suite uses `unittest`; pytest is not required. Please add or update tests when behavior changes, and update the README and changelog when a public command or record changes.
 
 The primary [history example](examples/history/README.md) is covered by the normal
 test suite and the Ruff checks above. Fuller demonstrations and their tests live
-on the semi-permanent [`examples/0.10` branch](https://github.com/Protention/ocura-oss/tree/examples/0.10);
+on the semi-permanent [`examples/0.11` branch](https://github.com/Protention/ocura-oss/tree/examples/0.11);
 make changes to those examples on that branch and follow the selected guide's
-checks. The [autoregressive guide](https://github.com/Protention/ocura-oss/blob/examples/0.10/examples/autoregressive/README.md)
+checks. The [autoregressive guide](https://github.com/Protention/ocura-oss/blob/examples/0.11/examples/autoregressive/README.md)
 describes its optional backend checks. The examples branch runs PyTorch and JAX
 on Linux in CI; it does not run the Ray check. Core CI requires no training frameworks.
 

@@ -234,6 +234,7 @@ class CompareTests(unittest.TestCase):
         )
         result = branching.compare(self.store, execution.branch_point.id)
         self.assertIs(result.state, model.ComparisonState.READY)
+        self.assertFalse((self.store.state_dir / "index.sqlite").exists())
         child = result.children[0]
         self.assertFalse(child.missing_evidence)
         self.assertEqual(child.parameters.added, {"batch": "2", "shared": "same"})

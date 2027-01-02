@@ -78,7 +78,7 @@ $pair = ocura-oss compare $failed.run_id $fixed.run_id --json | ConvertFrom-Json
 Assert-Step "two-run comparison JSON"
 if ($pair.left.id -ne $failed.run_id -or $pair.right.id -ne $fixed.run_id) { throw "wrong run IDs" }
 if ($pair.left.return_code -ne 1 -or $pair.right.return_code -ne 0) { throw "wrong return codes" }
-if ($pair.command.changed -ne $false -or $pair.context.changed[0] -ne "files") { throw "wrong input change" }
+if ($pair.command.changed -ne $false -or $pair.context.changed[0] -ne "file:settings.json") { throw "wrong input change" }
 if ($pair.output.stderr.changed -ne $true) { throw "wrong stderr change" }
 $minimal = ocura-oss run --minimal --json -- python -c "print(42)" | ConvertFrom-Json
 Assert-Step "minimal run"

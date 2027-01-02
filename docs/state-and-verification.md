@@ -1,6 +1,6 @@
 # State and verification
 
-Version 0.10.0.
+Version 0.11.0.
 
 Ocura OSS stores records and command output under `.ocura-oss/` in one project directory. It does not use a service or a global project index.
 
@@ -283,11 +283,11 @@ A run is journaled before its command launches, so an attempt stays visible even
 2. The command runs.
 3. `run` writes the run record, then the branch point, then removes the attempt record and releases the lock.
 
-The operating system releases the lock when the recording process exits for any reason, including a forced kill. The recorder holds the lock exclusively; anything that only asks whether a recorder is alive takes it shared, so concurrent verifiers and listings never mistake one another for a recorder. An attempt record is therefore in one of two states:
+The operating system releases the lock when the recording process exits for any reason, including a forced kill. On Linux and macOS the command shares the lock, so it lasts until the command has ended too. The recorder holds the lock exclusively; anything that only asks whether a recorder is alive takes it shared, so concurrent verifiers and listings never mistake one another for a recorder. An attempt record is therefore in one of two states:
 
 | State | Meaning |
 | --- | --- |
-| `running` | A live process holds the attempt's lock and is still recording it |
+| `running` | A live process holds the attempt's lock: its recorder, or a command that outlived it |
 | `abandoned` | No process holds the lock; the recorder stopped before finalizing the attempt |
 
 `ocura-oss attempts` and `Store.list_attempts()` list unfinished attempts with their state. `ocura-oss recover` and `recover()` close each abandoned attempt according to how far its recorder got:
@@ -306,7 +306,7 @@ Running attempts are never touched by recovery. Recovery needs each abandoned at
 
 For captured runs, wait for child processes that inherit stdout or stderr before the command returns. If a child must keep running, launch it with both streams redirected elsewhere; that output is outside the captured logs. A command that finishes normally leaves any surviving child processes running.
 
-With streamed CLI output, an inherited output stream left open by a child can keep the recorder waiting after the command exits. With `--quiet` or `--json`, the recorder can instead finalize while a child still holds the log files open. If that child writes afterward, later verification reports the log as changed. These modes do not remove the need to finish captured output before the command returns.
+With streamed CLI output, `run` waits about ten seconds for such a child to let go of the output, then records the result. What the child prints later is not logged, and can fail because nothing reads it any more. With `--quiet` or `--json`, the recorder finalizes at once while the child still holds the log files open. If that child writes afterward, later verification reports the log as changed. These modes do not remove the need to finish captured output before the command returns.
 
 ### When the recorder stops
 
@@ -314,7 +314,7 @@ With streamed CLI output, an inherited output stream left open by a child can ke
 
 The Python `run()` function installs no lasting signal handlers: it holds back a `KeyboardInterrupt` only while the command is being launched. It records an interruption when `KeyboardInterrupt` is raised in the calling thread, so a program that wants the same behavior can set `signal.default_int_handler` for those signals.
 
-A recorder that is killed outright records nothing, and its attempt becomes `abandoned`. What happens to the command depends on the operating system:
+A recorder that is killed outright records nothing, and its attempt becomes `abandoned` once its command has ended. What happens to the command depends on the operating system:
 
 | System | The command when its recorder is killed |
 | --- | --- |
@@ -328,7 +328,8 @@ These operating-system mechanisms are best effort: a command still runs when one
 
 Limits:
 
-- Where a command or a process it started outlives a killed recorder, it can keep writing to its logs. Recover only after it has stopped; otherwise later verification reports its log as changed.
+- On Linux and macOS, a command that outlives its killed recorder keeps the attempt `running`, and so do processes it started that share its open files, as those of a shell script do. `recover` leaves the attempt alone until they end. `kill $(lsof -t .ocura-oss/attempts/RUN_ID.lock)` ends them; macOS includes `lsof`.
+- A process that closed those files can keep writing to the logs unnoticed. Recover only after it has stopped; otherwise later verification reports its log as changed.
 - The locks are advisory operating-system file locks. They are reliable on local filesystems. On a network filesystem, a running attempt may be reported as abandoned or the reverse. Where the filesystem refuses file locks, `run`, `recover`, `compress`, and `decompress` stop with an error, and reads and `verify` continue without locks.
 
 ## Concurrent use
@@ -421,7 +422,7 @@ A run records nothing about its surroundings unless asked. Two options add a `co
 | `run --context`, or `context=True` | `platform`: the operating system name, release, and machine type. `git`: the checked-out revision and whether the work tree differs from it, or null when the project root is not inside a work tree with at least one commit or git is unavailable |
 | `run --context-file PATH`, or `context_files=[...]` | `files`: the size and SHA-256 of each named file, read just before launch. A relative path is resolved against the project root. A file that cannot be read stops the run before the command launches |
 
-The work tree is `dirty` when it has modified or untracked files other than `.ocura-oss/` itself. Untracked files and changes inside submodules count whatever the user's or repository's git settings say about showing them. Files matched by ignore rules do not count. Reading git state runs `git` twice in the project root; that is the only extra process, and only with `--context`.
+The work tree is `dirty` when it has modified or untracked files other than `.ocura-oss/` itself. Untracked files and changes inside submodules count whatever the user's or repository's git settings say about showing them. Files matched by ignore rules do not count. Reading git state runs the `git` on `PATH` twice in the project root; that is the only extra process, and only with `--context`.
 
 Context is a description, not a guarantee:
 

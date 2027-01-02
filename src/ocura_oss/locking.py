@@ -10,6 +10,9 @@ whether a recorder is alive by taking the same lock shared: that succeeds
 unless an exclusive holder exists, and any number of readers can hold it at
 once. One reader's probe therefore never looks like a recorder to another.
 
+Outside Windows the recorded command inherits the lock. Should its recorder be
+killed, the lock lasts until the command has ended too.
+
 Locks are advisory and reliable on local filesystems only.
 """
 
@@ -168,7 +171,7 @@ def is_held(path: Path) -> bool:
 
 
 @contextlib.contextmanager
-def hold(path: Path, *, wait_limit: float | None = _WAIT_LIMIT) -> Iterator[None]:
+def hold(path: Path, *, wait_limit: float | None = _WAIT_LIMIT) -> Iterator[int]:
     """Create and hold the lock file at *path* until the block exits.
 
     The file is removed on exit. If the process dies first, the file remains
@@ -181,7 +184,7 @@ def hold(path: Path, *, wait_limit: float | None = _WAIT_LIMIT) -> Iterator[None
     if descriptor is None:
         raise TimeoutError(f"could not lock {path.name}")
     try:
-        yield
+        yield descriptor
     finally:
         _release(descriptor, path)
 

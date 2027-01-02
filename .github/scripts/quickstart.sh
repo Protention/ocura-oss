@@ -51,7 +51,7 @@ pair = json.load(open("pair.json"))
 assert [pair[side]["id"] for side in ("left", "right")] == sys.argv[1:]
 assert [pair[side]["return_code"] for side in ("left", "right")] == [1, 0]
 assert pair["command"]["changed"] is False
-assert pair["context"]["changed"] == ["files"]
+assert pair["context"]["changed"] == ["file:settings.json"]
 assert pair["output"]["stderr"]["changed"] is True
 PY
 minimal=$(ocura-oss run --minimal --json -- python -c "print(42)" | run_id)
