@@ -52,6 +52,8 @@ When you change a command that the README shows, update the two quickstart scrip
 
 You do not need a Mac to test on one. Every pull request runs the suite on GitHub's macOS
 machines, and `gh workflow run ci.yml --ref BRANCH` runs it on a pushed branch without one.
+`.github/scripts/macos.py` adds what the suite leaves out there, such as Ctrl+C in a real
+terminal and the `PATH` that an app gets.
 
 The test suite uses `unittest`; pytest is not required. Please add or update tests when behavior changes, and update the README and changelog when a public command or record changes.
 

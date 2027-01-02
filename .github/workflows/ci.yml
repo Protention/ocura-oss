@@ -216,6 +216,16 @@ jobs:
         run: |
           ${{ matrix.activate }}
           ./.github/scripts/quickstart.${{ matrix.shell == 'bash' && 'sh' || 'ps1' }}
+      - name: Run it in zsh too, the shell that a Mac opens
+        if: runner.os == 'macOS'
+        run: |
+          ${{ matrix.activate }}
+          zsh .github/scripts/quickstart.sh
+      - name: Check a terminal, a killed recorder, a paused reader and an app's PATH
+        if: runner.os == 'macOS'
+        run: |
+          ${{ matrix.activate }}
+          python .github/scripts/macos.py
       # Pinned like the MCP client above; the weekly run takes the newest release.
       - name: Check that runs use the environment through uv run
         run: |
